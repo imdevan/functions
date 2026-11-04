@@ -37,19 +37,23 @@ func CanceledMessage(theme Theme, action ...string) string {
 // body is the pre-formatted content to display below the title.
 // inline renders title and body on one line without a border.
 func SuccessMessage(theme Theme, action, body string, inline bool) string {
-	if theme.PlainText {
-		return fmt.Sprintf("Bookmark %s: %s", action, body)
-	}
+	return SuccessMessageWithTitle(theme, fmt.Sprintf("Bookmark %s:", action), body, inline)
+}
 
-	title := fmt.Sprintf("%s Bookmark %s:", icon.Success, action)
-
-	titleStyled := lipgloss.NewStyle().Foreground(theme.Success).Bold(true).Render(title)
-	bodyStyled := lipgloss.NewStyle().Foreground(theme.Text).Render(body)
-
+// SuccessMessageWithTitle renders a success box with a custom title and body.
+// inline renders title and body on one line.
+func SuccessMessageWithTitle(theme Theme, title, body string, inline bool) string {
 	sep := "\n"
 	if inline {
 		sep = " "
 	}
+
+	if theme.PlainText {
+		return title + sep + body
+	}
+
+	titleStyled := lipgloss.NewStyle().Foreground(theme.Success).Bold(true).Render(fmt.Sprintf("%s %s", icon.Success, title))
+	bodyStyled := lipgloss.NewStyle().Foreground(theme.Text).Render(body)
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

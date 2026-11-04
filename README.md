@@ -22,6 +22,7 @@ fm search [query]                   # Search functions and aliases by name/descr
 fm run <script_name> [args...]      # Search for script name and execute it with arguments
 fm config                           # View or edit configuration file in your editor
 fm config init                      # Generate default configuration file
+fm eject-templates [type...] [-f]   # Copy built-in templates (script, global, lib) to ~/.config/funcs/templates
 ```
 
 ### Adding functions
@@ -45,6 +46,16 @@ fm add                     # no name (or -i / default_interactive): inline form 
 | `-f, --force` | Overwrite an existing file |
 
 Only one of `-s`, `-g`, `-l` may be passed. Each type is created from its own built-in template (`cmd/funcs/templates/{script,global,lib}.tmpl`). The file extension follows `shell` (`.zsh` for zsh, `.sh` for bash/sh). The global index uses an existing `index.*` file if there is one.
+
+### Ejecting templates
+
+```bash
+fm eject-templates               # writes script.tmpl, global.tmpl, lib.tmpl
+fm eject-templates script lib    # only the given types
+fm eject-templates --force       # overwrite previously ejected templates
+```
+
+Templates are written to `$XDG_CONFIG_HOME/funcs/templates` (default `~/.config/funcs/templates`). Existing files are skipped unless `--force` is passed. Templates use Go `text/template` with these fields: `.Name`, `.UpperName`, `.Description`, `.AliasName`, `.Type`, `.Shell`, `.Shebang`, `.FileName`, `.FilePath`, `.SourcePath`.
 
 ## Architecture & Storage Layout
 
@@ -71,7 +82,7 @@ The interactive browser (`fm`) lists every file under `functions_dir`, including
 
 ## Configuration
 
-Configuration location: `~/.config/functions/config.toml`
+Configuration location: `~/.config/funcs/config.toml`
 
 Run `fm config init` to create a default configuration file, or `fm config` to open it in your `$EDITOR`.
 

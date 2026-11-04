@@ -100,6 +100,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newImportCmd())
 	cmd.AddCommand(newConfigCmd())
+	cmd.AddCommand(newEjectTemplatesCmd())
 	cmd.AddCommand(newCompletionCmd())
 
 	return cmd

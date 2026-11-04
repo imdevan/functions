@@ -92,14 +92,18 @@ eject-templates
 ## Feature 3: Add template files similar to config
 use template files for adding a function, lib, or script. 
 
-allow user to make and edit their own templates in .functions/config
+allow user to make and edit their own templates in ~/.config/funcs/templates
 
 
 
 ## Feature 4: command eject-templates
 
-eject built in templates to .config/functions/templates
+eject built in templates to ~/.config/funcs/templates
 so that the user may edit them.
+- [x] 4.1 `funcs eject-templates` writes script.tmpl, global.tmpl, lib.tmpl to `$XDG_CONFIG_HOME/funcs/templates`
+- [x] 4.2 optional type args to eject only some templates (`funcs eject-templates script lib`)
+- [x] 4.3 skip existing templates unless `-f/--force`
+- [x] 4.4 document command and template fields in README
  
 ## Feature 5: remove
 

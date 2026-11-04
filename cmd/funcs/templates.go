@@ -23,3 +23,8 @@ func functionTemplates() map[domain.FunctionType]string {
 		domain.TypeScript: scriptTemplateContent,
 	}
 }
+
+// templateFileName returns the file name a function type's template is stored as.
+func templateFileName(fnType domain.FunctionType) string {
+	return fnType.Label() + ".tmpl"
+}

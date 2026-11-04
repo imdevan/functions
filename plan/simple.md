@@ -27,7 +27,7 @@ fm config init
 
 ## config
 
-Default config location ~/.config/functions/config.toml already implemented.
+Default config location ~/.config/funcs/config.toml already implemented.
 
 New config opions: index_folders: a list of glob patterns for the user to defined directories in addition 
   to the default fm location which the user would like to index. e.g. ~/.bookmarks, or ~/dotfiles which 

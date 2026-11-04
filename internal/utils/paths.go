@@ -27,6 +27,11 @@ func ConfigPathGlobal() string {
 	return filepath.Join(XDGConfigHome(), pkg.Name(), "config.toml")
 }
 
+// TemplatesDirGlobal returns the directory user-editable templates are ejected to.
+func TemplatesDirGlobal() string {
+	return filepath.Join(XDGConfigHome(), pkg.Name(), "templates")
+}
+
 // ConfigPathLocal returns the local config file path for the given cwd.
 func ConfigPathLocal(cwd string) string {
 	return filepath.Join(cwd, "."+pkg.Name(), "config.toml")
