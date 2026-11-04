@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 
+	"github.com/funcs/internal/adapters/tty"
 	"github.com/funcs/internal/alias"
 	"github.com/funcs/internal/config"
 	"github.com/funcs/internal/domain"
@@ -14,151 +17,141 @@ import (
 )
 
 type addOptions struct {
-	configPath   string
-	fnType       string
-	value        string
-	aliasName    string
-	description  string
-	yes          bool
-	openInEditor bool
+	configPath  string
+	global      bool
+	lib         bool
+	script      bool
+	aliasName   string
+	description string
+	interactive bool
+	editor      bool
+	noEditor    bool
+	force       bool
 }
 
+// @docs-command:
+//
+// name: add
+// description:
+//
+//	Create a new function file from its type's template and open it in your editor.
+//	Scripts (default) go to scripts/ and get an alias in scripts/aliases, globals go to
+//	global/ and are sourced from the index file, libs go to lib/.
+//
+// example:
+//
+//	```bash
+//	funcs add deploy            # ~/.functions/scripts/deploy.zsh + alias deploy
+//	funcs add greet -g          # ~/.functions/global/greet.zsh, sourced in index
+//	funcs add strings -l        # ~/.functions/lib/strings.zsh
+//	funcs add -i                # interactive form
+//	```
 func newAddCmd() *cobra.Command {
 	opts := &addOptions{}
 	cmd := &cobra.Command{
-		Use:   "add [name] [type] [description]",
-		Short: "Add a new function or alias (types: global, lib, scripts, alias)",
-		Args:  cobra.MaximumNArgs(3),
+		Use:   "add [name]",
+		Short: "Create a new script, global, or lib function",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAddInteractive(cmd, args, opts)
+			// Flags/args are valid at this point; don't print usage for runtime errors.
+			cmd.SilenceUsage = true
+			return runAdd(cmd, args, opts)
 		},
 	}
 
 	flags.Set(cmd, &opts.configPath, "config", "c", "config file path")
-	flags.Set(cmd, &opts.fnType, "type", "t", "function type: global, lib, scripts, alias")
-	flags.Set(cmd, &opts.value, "value", "v", "alias value or command")
-	flags.Set(cmd, &opts.aliasName, "alias", "a", "alias name for the function")
+	flags.Set(cmd, &opts.global, "global", "g", "create a global function (sourced in index)")
+	flags.Set(cmd, &opts.lib, "lib", "l", "create a lib function")
+	flags.Set(cmd, &opts.script, "script", "s", "create a script (aliased in scripts/aliases)")
+	flags.Set(cmd, &opts.aliasName, "alias", "a", "alias name (scripts default to the script name)")
 	flags.Set(cmd, &opts.description, "description", "d", "function description")
-	flags.Set(cmd, &opts.yes, "yes", "y", "skip editor, save directly")
-	flags.Set(cmd, &opts.openInEditor, "editor", "e", "open created function in editor")
+	flags.Set(cmd, &opts.interactive, "interactive", "i", "fill in details with an interactive form")
+	flags.Set(cmd, &opts.editor, "editor", "e", "open the created file in your editor")
+	flags.Set(cmd, &opts.noEditor, "no-editor", "n", "do not open the created file in your editor")
+	flags.Set(cmd, &opts.force, "force", "f", "overwrite an existing function file")
+
+	cmd.MarkFlagsMutuallyExclusive("global", "lib", "script")
+	cmd.MarkFlagsMutuallyExclusive("editor", "no-editor")
 
 	return cmd
 }
 
-func runAddInteractive(cmd *cobra.Command, args []string, opts *addOptions) error {
+// newFunctionManager returns a manager rooted at the configured functions dir
+// with the built-in function templates loaded.
+func newFunctionManager(cfg domain.Config) *alias.Manager {
+	return alias.NewManagerWithDir(
+		cfg.ResolvedFunctionsDir(),
+		cfg.ResolvedAliasFile(),
+		cfg.Shell,
+		cfg.FunctionAlias,
+		cfg.InteractiveAlias,
+		cfg.IndexFolders,
+	).WithTemplates(functionTemplates())
+}
+
+func (o *addOptions) flagType() (domain.FunctionType, bool) {
+	switch {
+	case o.global:
+		return domain.TypeGlobal, true
+	case o.lib:
+		return domain.TypeLib, true
+	case o.script:
+		return domain.TypeScript, true
+	}
+	return "", false
+}
+
+func runAdd(cmd *cobra.Command, args []string, opts *addOptions) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
-
 	cfg := config.Load(cwd, opts.configPath)
-	aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	theme := ui.ThemeFromConfig(cfg)
+	manager := newFunctionManager(cfg)
 
-	var name, arg1, description string
-	if len(args) >= 1 {
-		name = args[0]
-	}
-	if len(args) >= 2 {
-		arg1 = args[1]
-	}
-	if len(args) >= 3 {
-		description = args[2]
-	}
-
-	if opts.description != "" {
-		description = opts.description
-	}
-
-	fnType := domain.TypeAlias
-	value := opts.value
-
-	if opts.fnType != "" {
-		fnType = domain.FunctionType(opts.fnType)
-		if value == "" && arg1 != string(fnType) {
-			value = arg1
+	fnType, ok := opts.flagType()
+	if !ok {
+		fnType, err = domain.ParseFunctionType(cfg.DefaultFuncType)
+		if err != nil {
+			return fmt.Errorf("default_func_type: %w", err)
 		}
-	} else if arg1 == "global" || arg1 == "lib" || arg1 == "scripts" || arg1 == "alias" {
-		fnType = domain.FunctionType(arg1)
-	} else if arg1 != "" {
-		value = arg1
-		fnType = domain.TypeAlias
 	}
 
-	if fnType == "" {
-		fnType = domain.TypeGlobal
+	values := ui.FunctionFormValues{Type: fnType, Description: opts.description}
+	if len(args) == 1 {
+		values.Name = args[0]
 	}
 
-	// Save directly if -y/--yes is passed OR if name is provided with -e/--editor flag
-	if opts.yes || (name != "" && opts.openInEditor) {
-		if name == "" {
-			return fmt.Errorf("function name is required")
+	if opts.interactive || cfg.DefaultInteractive || values.Name == "" {
+		values, err = ui.RunFunctionForm(theme, values, tty.GetProgramOptions(tea.WithoutSignalHandler())...)
+		if errors.Is(err, ui.ErrFormCancelled) {
+			cmd.Println(ui.CanceledMessage(theme, "Add"))
+			return nil
 		}
-		alItem := domain.Alias{
-			Name:        name,
-			Type:        fnType,
-			Value:       value,
-			AliasName:   opts.aliasName,
-			Description: description,
-		}
-		exists, err := aliasManager.Exists(name)
 		if err != nil {
 			return err
 		}
-		if err := aliasManager.Add(alItem); err != nil {
-			return err
-		}
-		action := "created"
-		if exists {
-			action = "updated"
-		}
-		printSuccess(cfg, action, name, value)
-
-		if opts.openInEditor {
-			created, err := aliasManager.Get(name)
-			if err == nil && created.SourceFile != "" {
-				return openEditor(cfg.Editor, created.SourceFile, 0)
-			}
-		}
-		return nil
 	}
 
-	theme := ui.ThemeFromConfig(cfg)
-	var initialAlias domain.Alias
-	var isPrefilled bool
-	if name != "" || arg1 != "" || description != "" || opts.value != "" {
-		initialAlias = domain.Alias{
-			Name:        name,
-			Type:        fnType,
-			Value:       opts.value,
-			AliasName:   opts.aliasName,
-			Description: description,
-		}
-		isPrefilled = true
+	target := manager.FunctionPath(values.Type, values.Name)
+	if _, err := os.Stat(target); err == nil && !opts.force {
+		return fmt.Errorf("%s already exists at %s (use --force to overwrite, or `%s open %s`)", values.Name, target, name, values.Name)
 	}
 
-	exists, err := aliasManager.Exists(initialAlias.Name)
-	if err != nil {
+	if err := manager.Add(domain.Alias{
+		Name:        values.Name,
+		Type:        values.Type,
+		Description: values.Description,
+		AliasName:   opts.aliasName,
+	}); err != nil {
 		return err
 	}
 
-	var m ui.AliasFormModel
-	if isPrefilled {
-		m = ui.NewAliasFormModelEdit(theme, initialAlias).WithTitle("Add Function / Alias")
-	} else {
-		m = ui.NewAliasFormModel(theme, "", "").WithTitle("Add Function / Alias")
-	}
+	fmt.Println(ui.SuccessMessage(theme, "created", fmt.Sprintf("[%s] %s → %s", values.Type.Label(), values.Name, target), false))
 
-	if err := runAliasFormWorkflow(cmd, cfg, aliasManager, m, initialAlias, exists, false, "Add"); err != nil {
-		return err
+	if (cfg.OpenInEditor || opts.editor) && !opts.noEditor {
+		return openEditor(cfg.Editor, target, 0)
 	}
-
-	// Open created/edited function file in editor if -e / --editor flag was passed
-	if opts.openInEditor && name != "" {
-		created, err := aliasManager.Get(name)
-		if err == nil && created.SourceFile != "" {
-			_ = openEditor(cfg.Editor, created.SourceFile, 0)
-		}
-	}
-
 	return nil
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/funcs/internal/alias"
 	"github.com/funcs/internal/config"
 	"github.com/funcs/internal/domain"
 	"github.com/funcs/internal/flags"
@@ -36,7 +35,7 @@ func newEditCmd() *cobra.Command {
 }
 
 func runEditCommand(cmd *cobra.Command, args []string, opts *editOptions, cfg domain.Config) error {
-	aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	aliasManager := newFunctionManager(cfg)
 
 	// If no function/alias name provided, open the main aliases file or functions directory
 	if len(args) == 0 {

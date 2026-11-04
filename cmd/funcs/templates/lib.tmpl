@@ -1,0 +1,14 @@
+{{.Shebang}}
+
+# Function: {{.Name}}
+# Description: {{.Description}}
+# Type: lib
+# Usage: source "{{.SourcePath}}"
+
+# Prevent loading more than once per shell session
+[ -n "${_FLOAD_LIB_{{.UpperName}}:-}" ] && return 0
+_FLOAD_LIB_{{.UpperName}}=1
+
+{{.Name}}() {
+  echo "{{.Name}} called with: $*"
+}

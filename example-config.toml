@@ -5,6 +5,11 @@ editor = "nvim"
 interactive_default = false
 confirm_delete = true  # Prompt for confirmation before deleting an alias
 
+# Add command
+default_interactive = false  # When true: `add` always opens the interactive form
+default_func_type = "script" # Type used when no -g/-l/-s flag is passed. Options: script, global, lib
+open_in_editor = true        # Open newly added functions in your editor (override with -e / -n)
+
 # Function & Alias settings
 functions_dir = "~/.functions"         # Base folder for functions (global, lib, scripts)
 alias_file = "~/.functions/scripts/aliases.zsh"  # File where aliases are stored (extension based on shell)

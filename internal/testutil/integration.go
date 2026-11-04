@@ -37,6 +37,7 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	configPath := filepath.Join(configDir, "config.toml")
 
 	cfg := domain.Config{
+		FunctionsDir:       filepath.Join(tempDir, ".functions"),
 		AliasFile:          filepath.Join(bookmarkDir, "aliases.sh"),
 		Shell:              "bash",
 		Editor:             "vim",

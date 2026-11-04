@@ -50,35 +50,42 @@ eject-templates
   - [x] 1.1.5 delete removes `function` type files
   - [x] 1.1.6 ignore invalid `# Function:` header names (fall back to filename)
 ## Feature 2: refactor add
-- [ ] 2.1 config options
-  default_interactive = false
-  default_func_type = script
-  open_in_editor = true
+- [x] 2.1 config options
+  - [x] 2.1.1 default_interactive = false
+  - [x] 2.1.2 default_func_type = script
+  - [x] 2.1.3 open_in_editor = true
+  - [x] 2.1.4 load functions_dir and the new options from config file; document in config template, example-config.toml, README
 
-- [ ] 2.2 cli input update
-  funcs add name -> create script ~/.functions/scripts/name.zsh -> open in editor
+- [x] 2.2 cli input update
+  - [x] 2.2.1 funcs add name -> create script ~/.functions/scripts/name.zsh -> open in editor
+  - [x] 2.2.2 zsh files use .zsh extension
+  - [x] 2.2.3 -e / -n flags to force / skip editor; -f to overwrite an existing file (error otherwise)
 
-- [ ] 2.3 flags
+- [x] 2.3 flags
   types, only one of the following flags allowed
-  -l lib flag
-  -g global flag
-  -s script flag
+  - [x] 2.3.1 -l lib flag
+  - [x] 2.3.2 -g global flag
+  - [x] 2.3.3 -s script flag
+  - [x] 2.3.4 flags are mutually exclusive
 
-each type uses it's own template. and is added to it's own folder.
-global: source in .functions/index
-script: add alias to .functions/scripts/aliases.
-lib: no additional change. just add to .functions/lib
+  each type uses it's own template. and is added to it's own folder.
+  - [x] 2.3.5 global: source in .functions/index (reuses existing index.* file, no duplicate lines)
+  - [x] 2.3.6 script: add alias to .functions/scripts/aliases (alias defaults to script name, -a to override; file is executable)
+  - [x] 2.3.7 lib: no additional change. just add to .functions/lib
+  - [x] 2.3.8 fix alias file rewrite dropping script aliases that share the script's name
 
-- [ ] 2.4 templates
+- [x] 2.4 templates
 
-  - [ ] 2.4.1 add template for each function type
-  - [ ] 2.4.2 templates should be embbedded like config /cmd/funcs/templates/config.toml.tmpl
+  - [x] 2.4.1 add template for each function type
+  - [x] 2.4.2 templates should be embbedded like config /cmd/funcs/templates/config.toml.tmpl
+  - [x] 2.4.3 remove old internal/alias templates; manager receives templates via WithTemplates
 
 
-- [ ] 2.5 form fields
-  Value
-  Function type. Horizontal select 1
-  Description (optional)
+- [x] 2.5 form fields
+  - [x] 2.5.1 Value (name)
+  - [x] 2.5.2 Function type. Horizontal select 1
+  - [x] 2.5.3 Description (optional)
+  - [x] 2.5.4 shown when no name is given, with -i, or default_interactive = true
 
 
 

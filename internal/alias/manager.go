@@ -87,6 +87,8 @@ type Manager struct {
 	// functions dir is inferred from the alias file location and may not be a
 	// dedicated functions directory.
 	scanAll bool
+	// templates used by Add to create function files, keyed by type.
+	templates map[domain.FunctionType]string
 }
 
 // NewManager creates a new alias/function manager.
@@ -471,15 +473,6 @@ var functionWrapperTemplate string
 //go:embed templates/interactive_wrapper.tmpl
 var interactiveWrapperTemplate string
 
-//go:embed templates/global.tmpl
-var globalFunctionTemplate string
-
-//go:embed templates/lib.tmpl
-var libFunctionTemplate string
-
-//go:embed templates/scripts.tmpl
-var scriptsFunctionTemplate string
-
 func (m *Manager) generateFunctionWrapper(functionName string) string {
 	tmpl, err := template.New("function_wrapper").Parse(functionWrapperTemplate)
 	if err != nil {
@@ -532,7 +525,23 @@ func (m *Manager) generateInteractiveWrapper(functionName string) string {
 	return builder.String()
 }
 
+// WithTemplates sets the templates used to create function files, keyed by type.
+func (m *Manager) WithTemplates(templates map[domain.FunctionType]string) *Manager {
+	m.templates = templates
+	return m
+}
+
+// FunctionPath returns the file path a function of the given type and name is stored at.
+func (m *Manager) FunctionPath(fnType domain.FunctionType, name string) string {
+	return filepath.Join(m.functionsDir, string(fnType), name+shell.GetFileExtension(m.shell))
+}
+
 // Add creates or updates an alias or function in its appropriate location.
+//
+//   - global: written to <functions>/global and sourced from the index barrel.
+//   - lib: written to <functions>/lib with no other changes.
+//   - script: written (executable) to <functions>/scripts and aliased in the
+//     scripts alias file. The alias defaults to the script name.
 func (m *Manager) Add(al domain.Alias) error {
 	if !IsValidAlias(al.Name) {
 		return ErrInvalidAlias
@@ -541,65 +550,40 @@ func (m *Manager) Add(al domain.Alias) error {
 		return ErrReservedAlias
 	}
 
-	ext := shell.GetFileExtension(m.shell)
-
 	switch al.Type {
-	case domain.TypeGlobal:
-		targetDir := filepath.Join(m.functionsDir, "global")
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+	case domain.TypeGlobal, domain.TypeLib, domain.TypeScript:
+		if al.Type == domain.TypeScript && al.AliasName == "" {
+			al.AliasName = al.Name
+		}
+		if al.AliasName != "" && !IsValidAlias(al.AliasName) {
+			return ErrInvalidAlias
+		}
+
+		targetFile := m.FunctionPath(al.Type, al.Name)
+		content, err := m.renderTemplate(al, targetFile)
+		if err != nil {
 			return err
 		}
-		targetFile := filepath.Join(targetDir, al.Name+ext)
-		al.SourceFile = targetFile
-		content := m.renderTemplate(globalFunctionTemplate, al)
+		if err := os.MkdirAll(filepath.Dir(targetFile), 0o755); err != nil {
+			return err
+		}
 		if err := os.WriteFile(targetFile, []byte(content), 0o755); err != nil {
 			return err
 		}
-		if al.AliasName != "" {
-			aliasItem := domain.Alias{
-				Name:        al.AliasName,
-				Value:       al.Name,
-				Description: fmt.Sprintf("Alias for global function %s", al.Name),
-				Type:        domain.TypeAlias,
-			}
-			_ = m.writeAliasToFile(m.filePath, aliasItem, false)
-		}
-		return nil
-
-	case domain.TypeLib:
-		targetDir := filepath.Join(m.functionsDir, "lib")
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			return err
-		}
-		targetFile := filepath.Join(targetDir, al.Name+ext)
-		al.SourceFile = targetFile
-		content := m.renderTemplate(libFunctionTemplate, al)
-		return os.WriteFile(targetFile, []byte(content), 0o755)
-
-	case domain.TypeScript:
-		targetDir := filepath.Join(m.functionsDir, "scripts")
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
-			return err
-		}
-		targetFile := filepath.Join(targetDir, al.Name+ext)
-		al.SourceFile = targetFile
-		content := m.renderTemplate(scriptsFunctionTemplate, al)
-		if err := os.WriteFile(targetFile, []byte(content), 0o755); err != nil {
+		// WriteFile keeps the mode of existing files; make sure scripts are executable.
+		if err := os.Chmod(targetFile, 0o755); err != nil {
 			return err
 		}
 
-		aliasName := al.AliasName
-		if aliasName == "" {
-			aliasName = utils.GenerateAlias(al.Name, "", true, 1)
-		}
-		if aliasName != "" {
-			aliasItem := domain.Alias{
-				Name:        aliasName,
-				Value:       targetFile,
-				Description: fmt.Sprintf("Script alias for %s", al.Name),
-				Type:        domain.TypeAlias,
-			}
-			_ = m.writeAliasToFile(m.filePath, aliasItem, false)
+		switch al.Type {
+		case domain.TypeGlobal:
+			return m.ensureIndexSource(targetFile)
+		case domain.TypeScript:
+			return m.writeAliasToFile(m.filePath, domain.Alias{
+				Name:  al.AliasName,
+				Value: targetFile,
+				Type:  domain.TypeAlias,
+			}, false)
 		}
 		return nil
 
@@ -614,29 +598,135 @@ func (m *Manager) Add(al domain.Alias) error {
 	}
 }
 
-func (m *Manager) renderTemplate(tmplContent string, al domain.Alias) string {
-	tmpl, err := template.New("function").Parse(tmplContent)
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	upperName := strings.ToUpper(al.Name)
-	re := regexp.MustCompile(`[^A-Z0-9_]`)
-	upperName = re.ReplaceAllString(upperName, "_")
+// templateData is the data available to function templates.
+type templateData struct {
+	Name        string // function name
+	UpperName   string // NAME uppercased with non [A-Z0-9_] replaced by _
+	Description string
+	AliasName   string
+	Type        string // global, lib, script
+	Shell       string
+	Shebang     string // e.g. #!/usr/bin/env zsh
+	FileName    string // e.g. name.zsh
+	FilePath    string // absolute path of the created file
+	SourcePath  string // FilePath with the home dir replaced by $HOME
+}
 
-	data := struct {
-		Name        string
-		UpperName   string
-		Description string
-		AliasName   string
-	}{
+var nonIdentChars = regexp.MustCompile(`[^A-Z0-9_]`)
+
+func (m *Manager) renderTemplate(al domain.Alias, targetFile string) (string, error) {
+	tmplContent, ok := m.templates[al.Type]
+	if !ok || tmplContent == "" {
+		return "", fmt.Errorf("no template configured for %s functions", al.Type.Label())
+	}
+	tmpl, err := template.New(string(al.Type)).Parse(tmplContent)
+	if err != nil {
+		return "", fmt.Errorf("invalid %s template: %w", al.Type.Label(), err)
+	}
+
+	data := templateData{
 		Name:        al.Name,
-		UpperName:   upperName,
+		UpperName:   nonIdentChars.ReplaceAllString(strings.ToUpper(al.Name), "_"),
 		Description: al.Description,
 		AliasName:   al.AliasName,
+		Type:        al.Type.Label(),
+		Shell:       m.shell,
+		Shebang:     shebang(m.shell),
+		FileName:    filepath.Base(targetFile),
+		FilePath:    targetFile,
+		SourcePath:  homeRelative(targetFile),
 	}
-	_ = tmpl.Execute(&b, data)
-	return b.String()
+	var b strings.Builder
+	if err := tmpl.Execute(&b, data); err != nil {
+		return "", fmt.Errorf("failed to render %s template: %w", al.Type.Label(), err)
+	}
+	out := b.String()
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out, nil
+}
+
+func shebang(shellType string) string {
+	switch shellType {
+	case "nu", "nushell":
+		return "#!/usr/bin/env nu"
+	case "fish", "zsh", "bash":
+		return "#!/usr/bin/env " + shellType
+	default:
+		return "#!/bin/sh"
+	}
+}
+
+// homeRelative replaces a leading home directory with $HOME.
+func homeRelative(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if path == home {
+		return "$HOME"
+	}
+	if strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "$HOME" + strings.TrimPrefix(path, home)
+	}
+	return path
+}
+
+// IndexFile returns the index barrel path. An existing index.<shell ext> is
+// preferred, then any other index.* file; otherwise index.<shell ext>.
+func (m *Manager) IndexFile() string {
+	preferred := filepath.Join(m.functionsDir, "index"+shell.GetFileExtension(m.shell))
+	if _, err := os.Stat(preferred); err == nil {
+		return preferred
+	}
+	matches, _ := filepath.Glob(filepath.Join(m.functionsDir, "index.*"))
+	for _, match := range matches {
+		if !strings.HasSuffix(match, ".zwc") {
+			return match
+		}
+	}
+	return preferred
+}
+
+// ensureIndexSource appends a source line for target to the index barrel,
+// unless the index already references it.
+func (m *Manager) ensureIndexSource(target string) error {
+	indexFile := m.IndexFile()
+	rel, err := filepath.Rel(m.functionsDir, target)
+	if err != nil {
+		rel = target
+	}
+	rel = filepath.ToSlash(rel)
+
+	data, err := os.ReadFile(indexFile)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	content := string(data)
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.Contains(trimmed, target) || strings.Contains(trimmed, "/"+rel) {
+			return nil
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString(content)
+	if content == "" {
+		b.WriteString(shebang(m.shell) + "\n\n")
+	} else if !strings.HasSuffix(content, "\n") {
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "source \"%s\"\n", homeRelative(target))
+
+	if err := os.MkdirAll(filepath.Dir(indexFile), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(indexFile, []byte(b.String()), 0o644)
 }
 
 // Get retrieves an alias or function by name.
@@ -731,23 +821,28 @@ func (m *Manager) writeAliasToFile(targetFile string, al domain.Alias, isDelete 
 	}
 
 	if targetFile == m.filePath {
-		aliases, err := m.Load()
-		if err != nil {
+		// Read the alias file directly: Load() dedupes by name, which would drop
+		// script aliases that share their script's name.
+		var aliases []domain.Alias
+		if data, err := os.ReadFile(m.filePath); err == nil {
+			aliases, err = m.parseShellScript(string(data))
+			if err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
 			return err
 		}
 		var fileAliases []domain.Alias
 		found := false
-		for i, a := range aliases {
-			if a.SourceFile == m.filePath || a.SourceFile == "" {
-				if a.Name == al.Name {
-					if isDelete {
-						continue
-					}
-					aliases[i] = al
-					found = true
+		for _, a := range aliases {
+			if a.Name == al.Name {
+				if isDelete {
+					continue
 				}
-				fileAliases = append(fileAliases, aliases[i])
+				a = al
+				found = true
 			}
+			fileAliases = append(fileAliases, a)
 		}
 		if !found && !isDelete {
 			fileAliases = append(fileAliases, al)

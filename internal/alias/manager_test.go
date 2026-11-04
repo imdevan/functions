@@ -3,6 +3,7 @@ package alias
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/funcs/internal/domain"
@@ -172,78 +173,131 @@ func TestManager_FormatSingleAlias(t *testing.T) {
 	}
 }
 
+var testTemplates = map[domain.FunctionType]string{
+	domain.TypeGlobal: "{{.Shebang}}\n# Function: {{.Name}}\n# Description: {{.Description}}\n{{.Name}}() { :; }\n",
+	domain.TypeLib:    "{{.Shebang}}\n# Function: {{.Name}}\n[ -n \"${_FLOAD_LIB_{{.UpperName}}:-}\" ] && return 0\n",
+	domain.TypeScript: "{{.Shebang}}\n# Script: {{.Name}}\n# Alias: {{.AliasName}}\n",
+}
+
 func TestManager_Functions(t *testing.T) {
 	tmpDir := t.TempDir()
 	fnDir := filepath.Join(tmpDir, ".functions")
-	aliasFile := filepath.Join(fnDir, "scripts", "aliases.sh")
+	aliasFile := filepath.Join(fnDir, "scripts", "aliases.zsh")
 
-	m := NewManagerWithDir(fnDir, aliasFile, "sh", "true", "al", nil)
+	m := NewManagerWithDir(fnDir, aliasFile, "zsh", "true", "al", nil).WithTemplates(testTemplates)
 
-	// 1. Add global function
-	globalFn := domain.Alias{
-		Name:        "my_global",
-		Type:        domain.TypeGlobal,
-		Description: "Global test function",
-		AliasName:   "mg",
-	}
-	if err := m.Add(globalFn); err != nil {
-		t.Fatalf("Add global error = %v", err)
-	}
-
-	// 2. Add lib function
-	libFn := domain.Alias{
-		Name:        "my_lib",
-		Type:        domain.TypeLib,
-		Description: "Lib test function",
-	}
-	if err := m.Add(libFn); err != nil {
-		t.Fatalf("Add lib error = %v", err)
+	for _, fn := range []domain.Alias{
+		{Name: "my_global", Type: domain.TypeGlobal, Description: "Global test function"},
+		{Name: "my_lib", Type: domain.TypeLib, Description: "Lib test function"},
+		{Name: "my_script", Type: domain.TypeScript, Description: "Script test function"},
+		{Name: "aliased", Type: domain.TypeScript, AliasName: "al2"},
+	} {
+		if err := m.Add(fn); err != nil {
+			t.Fatalf("Add %s error = %v", fn.Name, err)
+		}
 	}
 
-	// 3. Add script function
-	scriptFn := domain.Alias{
-		Name:        "my_script",
-		Type:        domain.TypeScript,
-		Description: "Script test function",
-		AliasName:   "ms",
-	}
-	if err := m.Add(scriptFn); err != nil {
-		t.Fatalf("Add script error = %v", err)
+	// Files are created in their type folder with the shell extension.
+	globalPath := filepath.Join(fnDir, "global", "my_global.zsh")
+	libPath := filepath.Join(fnDir, "lib", "my_lib.zsh")
+	scriptPath := filepath.Join(fnDir, "scripts", "my_script.zsh")
+	for _, p := range []string{globalPath, libPath, scriptPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s to exist: %v", p, err)
+		}
 	}
 
-	// Verify loaded items
+	globalData, _ := os.ReadFile(globalPath)
+	if !strings.HasPrefix(string(globalData), "#!/usr/bin/env zsh\n# Function: my_global\n# Description: Global test function") {
+		t.Errorf("global template not rendered, got: %s", globalData)
+	}
+	libData, _ := os.ReadFile(libPath)
+	if !strings.Contains(string(libData), "_FLOAD_LIB_MY_LIB") {
+		t.Errorf("lib missing load guard, got: %s", libData)
+	}
+
+	// Scripts are executable.
+	info, _ := os.Stat(scriptPath)
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("script is not executable: %v", info.Mode())
+	}
+
+	// Global is sourced in index; adding again does not duplicate it.
+	if err := m.Add(domain.Alias{Name: "my_global", Type: domain.TypeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	indexData, err := os.ReadFile(filepath.Join(fnDir, "index.zsh"))
+	if err != nil {
+		t.Fatalf("index not created: %v", err)
+	}
+	if n := strings.Count(string(indexData), "global/my_global.zsh"); n != 1 {
+		t.Errorf("expected 1 source line for my_global, got %d in:\n%s", n, indexData)
+	}
+	if strings.Contains(string(indexData), "my_lib") || strings.Contains(string(indexData), "my_script") {
+		t.Errorf("only globals should be sourced in index, got:\n%s", indexData)
+	}
+
+	// Scripts get an alias (defaulting to the script name) in scripts/aliases.
+	aliasData, err := os.ReadFile(aliasFile)
+	if err != nil {
+		t.Fatalf("alias file not created: %v", err)
+	}
+	for _, want := range []string{
+		`alias my_script="` + scriptPath + `"`,
+		`alias al2="` + filepath.Join(fnDir, "scripts", "aliased.zsh") + `"`,
+	} {
+		if !strings.Contains(string(aliasData), want) {
+			t.Errorf("alias file missing %q, got:\n%s", want, aliasData)
+		}
+	}
+	if strings.Contains(string(aliasData), "my_global") || strings.Contains(string(aliasData), "my_lib") {
+		t.Errorf("only scripts should be aliased, got:\n%s", aliasData)
+	}
+
+	// Loaded items carry their types.
 	items, err := m.Load()
 	if err != nil {
-		t.Fatalf("Load error = %v", err)
+		t.Fatal(err)
 	}
+	types := map[string]domain.FunctionType{}
+	for _, it := range items {
+		types[it.Name] = it.Type
+	}
+	if types["my_global"] != domain.TypeGlobal || types["my_lib"] != domain.TypeLib || types["my_script"] != domain.TypeScript {
+		t.Errorf("unexpected types: %v", types)
+	}
+}
 
-	if len(items) < 3 {
-		t.Fatalf("expected at least 3 items, got %d", len(items))
+func TestManager_IndexUsesExistingFile(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	if err := os.MkdirAll(fnDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
+	existing := filepath.Join(fnDir, "index.sh")
+	_ = os.WriteFile(existing, []byte("func_path=x\nsource $func_path/global/already.zsh"), 0o644)
 
-	// Verify files created with double-load guards
-	globalData, err := os.ReadFile(filepath.Join(fnDir, "global", "my_global.sh"))
-	if err != nil {
-		t.Fatalf("global file not created: %v", err)
+	m := NewManagerWithDir(fnDir, "", "zsh", "", "", nil).WithTemplates(testTemplates)
+	for _, name := range []string{"already", "fresh"} {
+		if err := m.Add(domain.Alias{Name: name, Type: domain.TypeGlobal}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !containsString(string(globalData), "_FLOAD_GLOBAL_MY_GLOBAL") {
-		t.Errorf("global function missing double load guard, got: %s", string(globalData))
+	if _, err := os.Stat(filepath.Join(fnDir, "index.zsh")); !os.IsNotExist(err) {
+		t.Errorf("should reuse existing index.sh instead of creating index.zsh")
 	}
+	data, _ := os.ReadFile(existing)
+	if strings.Count(string(data), "already.zsh") != 1 {
+		t.Errorf("existing source line duplicated:\n%s", data)
+	}
+	if !strings.Contains(string(data), "\nsource \"") || !strings.Contains(string(data), "global/fresh.zsh\"") {
+		t.Errorf("missing source line for fresh:\n%s", data)
+	}
+}
 
-	libData, err := os.ReadFile(filepath.Join(fnDir, "lib", "my_lib.sh"))
-	if err != nil {
-		t.Fatalf("lib file not created: %v", err)
-	}
-	if !containsString(string(libData), "_FLOAD_LIB_MY_LIB") {
-		t.Errorf("lib function missing double load guard, got: %s", string(libData))
-	}
-
-	scriptData, err := os.ReadFile(filepath.Join(fnDir, "scripts", "my_script.sh"))
-	if err != nil {
-		t.Fatalf("script file not created: %v", err)
-	}
-	if !containsString(string(scriptData), "_FLOAD_SCRIPTS_MY_SCRIPT") {
-		t.Errorf("script function missing double load guard, got: %s", string(scriptData))
+func TestManager_AddWithoutTemplate(t *testing.T) {
+	m := NewManagerWithDir(t.TempDir(), "", "sh", "", "", nil)
+	if err := m.Add(domain.Alias{Name: "x", Type: domain.TypeLib}); err == nil {
+		t.Error("expected error when no template is configured")
 	}
 }
 

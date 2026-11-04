@@ -55,49 +55,11 @@ func TestIntegration_AliasCurrentDirectory(t *testing.T) {
 	}
 }
 
-func TestIntegration_CustomAlias(t *testing.T) {
-	env := testutil.SetupTestEnv(t)
-
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"add", "sayhello", "echo hello", "say hello description", "-c", env.ConfigPath, "-y"})
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("failed to add alias: %v", err)
-	}
-
-	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
-	mgr := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
-
-	aliases, err := mgr.Load()
-	if err != nil {
-		t.Fatalf("failed to load aliases: %v", err)
-	}
-
-	if len(aliases) != 1 {
-		t.Fatalf("expected 1 alias, got %d", len(aliases))
-	}
-
-	al := aliases[0]
-	if al.Name != "sayhello" {
-		t.Errorf("expected name 'sayhello', got %q", al.Name)
-	}
-	if al.Value != "echo hello" {
-		t.Errorf("expected value 'echo hello', got %q", al.Value)
-	}
-	if al.Description != "say hello description" {
-		t.Errorf("expected description 'say hello description', got %q", al.Description)
-	}
-}
-
 func TestIntegration_DeleteAlias(t *testing.T) {
 	env := testutil.SetupTestEnv(t)
 
 	// Add alias first
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"add", "todelete", "echo delete", "to delete description", "-c", env.ConfigPath, "-y"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("failed to add alias: %v", err)
-	}
+	addTestAlias(t, env.ConfigPath, domain.Alias{Name: "todelete", Value: "echo delete", Description: "to delete description"})
 
 	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
 	mgr := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
@@ -126,11 +88,7 @@ func TestIntegration_Import(t *testing.T) {
 	env := testutil.SetupTestEnv(t)
 
 	// Add an existing alias to the default file first
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"add", "foo", "echo existing", "existing desc", "-c", env.ConfigPath, "-y"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("failed to add initial alias: %v", err)
-	}
+	addTestAlias(t, env.ConfigPath, domain.Alias{Name: "foo", Value: "echo existing", Description: "existing desc"})
 
 	// Create a temporary directory and files to import
 	importDir := filepath.Join(env.TempDir, "import_src")
@@ -199,13 +157,13 @@ func TestIntegration_AddScriptWithEditor(t *testing.T) {
 
 	// Note: set editor to true/echo so it doesn't fail trying to launch editor
 	cmd := newRootCmd()
-	cmd.SetArgs([]string{"add", "testscript", "scripts", "-c", env.ConfigPath, "-y"})
+	cmd.SetArgs([]string{"add", "testscript", "-s", "-n", "-c", env.ConfigPath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("failed to add script: %v", err)
 	}
 
 	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
-	mgr := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	mgr := newFunctionManager(cfg)
 
 	created, err := mgr.Get("testscript")
 	if err != nil {
@@ -226,7 +184,7 @@ func TestIntegration_OpenCommand(t *testing.T) {
 
 	// Add script first
 	cmd := newRootCmd()
-	cmd.SetArgs([]string{"add", "openscript", "scripts", "-c", env.ConfigPath, "-y"})
+	cmd.SetArgs([]string{"add", "openscript", "-n", "-c", env.ConfigPath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("failed to add script: %v", err)
 	}
@@ -239,5 +197,11 @@ func TestIntegration_OpenCommand(t *testing.T) {
 	}
 }
 
-
-
+func addTestAlias(t *testing.T, configPath string, al domain.Alias) {
+	t.Helper()
+	cfg := testutil.LoadTestConfig(t, configPath)
+	mgr := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	if err := mgr.Add(al); err != nil {
+		t.Fatalf("failed to add alias %s: %v", al.Name, err)
+	}
+}

@@ -8,7 +8,13 @@
 # plain_text = false  # When true: output plain text confirmation messages and errors instead of styled output
 # confirm_delete = {{.ConfirmDelete}}  # When false: delete aliases without confirmation prompt
 
+# Add command
+# default_interactive = {{.DefaultInteractive}}  # When true: `add` always opens the interactive form
+# default_func_type = {{printf "%q" .DefaultFuncType}}  # Type used when no -g/-l/-s flag is passed. Options: script, global, lib
+# open_in_editor = {{.OpenInEditor}}  # Open newly added functions in your editor (override with -e / -n)
+
 # Alias settings
+# functions_dir = {{printf "%q" .FunctionsDir}}  # Base folder for functions (global, lib, scripts)
 # alias_file = {{printf "%q" .AliasFile}}  # File where aliases are stored
 # shell = {{printf "%q" .Shell}}  # Options: bash, zsh, fish, nu
 # index_folders = []  # Glob patterns to scan for alias files (e.g. ["~/dotfiles/*.zsh"])

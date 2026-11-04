@@ -1,0 +1,16 @@
+{{.Shebang}}
+
+# Function: {{.Name}}
+# Description: {{.Description}}
+# Type: global
+{{- if .AliasName}}
+# Alias: {{.AliasName}}
+{{- end}}
+
+{{.Name}}() {
+  echo "{{.Name}} called with: $*"
+}
+{{- if .AliasName}}
+
+alias {{.AliasName}}="{{.Name}}"
+{{- end}}

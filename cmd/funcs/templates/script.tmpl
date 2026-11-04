@@ -1,0 +1,12 @@
+{{.Shebang}}
+
+# Script: {{.Name}}
+# Description: {{.Description}}
+# Type: script
+# Alias: {{.AliasName}}
+
+main() {
+  echo "{{.Name}} called with: $*"
+}
+
+main "$@"

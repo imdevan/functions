@@ -28,21 +28,26 @@ type Config struct {
 	PlainText            bool   `toml:"plain_text"`
 	ConfirmDelete        bool   `toml:"confirm_delete"`
 	ListSpacing          string `toml:"list_spacing"`
-	
+
+	// Add command settings
+	DefaultInteractive bool   `toml:"default_interactive"`
+	DefaultFuncType    string `toml:"default_func_type"`
+	OpenInEditor       bool   `toml:"open_in_editor"`
+
 	// Alias and Function settings
-	FunctionsDir       string            `toml:"functions_dir"`
-	AliasFile          string            `toml:"alias_file"`
-	Shell              string            `toml:"shell"`
-	IndexFolders       []string          `toml:"index_folders"`
-	CacheInterval      int               `toml:"cache_interval"`
-	ScriptIcons        map[string]string `toml:"script_icons"`
-	AutoAliasSeparator     string `toml:"auto_alias_separator"`
-	AutoAliasLowercase     bool   `toml:"auto_alias_lowercase"`
-	DefaultAliasPartLength int    `toml:"default_alias_part_length"`
-	HomeIcon               string `toml:"home_icon"`
-	DefaultSortBy          string `toml:"default_sort_by"`
-	FunctionAlias          string `toml:"function_alias"`
-	InteractiveAlias       string `toml:"interactive_alias"`
+	FunctionsDir           string            `toml:"functions_dir"`
+	AliasFile              string            `toml:"alias_file"`
+	Shell                  string            `toml:"shell"`
+	IndexFolders           []string          `toml:"index_folders"`
+	CacheInterval          int               `toml:"cache_interval"`
+	ScriptIcons            map[string]string `toml:"script_icons"`
+	AutoAliasSeparator     string            `toml:"auto_alias_separator"`
+	AutoAliasLowercase     bool              `toml:"auto_alias_lowercase"`
+	DefaultAliasPartLength int               `toml:"default_alias_part_length"`
+	HomeIcon               string            `toml:"home_icon"`
+	DefaultSortBy          string            `toml:"default_sort_by"`
+	FunctionAlias          string            `toml:"function_alias"`
+	InteractiveAlias       string            `toml:"interactive_alias"`
 }
 
 // DefaultConfig returns the default configuration values.
@@ -51,39 +56,42 @@ func DefaultConfig() Config {
 	detectedShell := shelladapter.DetectShell()
 	functionsDir := filepath.Join(home, ".functions")
 	aliasFile := filepath.Join(functionsDir, "scripts", GetAliasFileName(detectedShell))
-	
+
 	return Config{
-		Editor:               "nvim",
-		Headings:             "15",
-		Primary:              "02",
-		Secondary:            "06",
-		Text:                 "07",
-		TextHighlight:        "06",
-		DescriptionHighlight: "05",
-		Tags:                 "13",
-		Flags:                "12",
-		Muted:                "08",
-		Accent:               "13",
-		Border:               "08",
-		Error:                "01",
-		Success:              "02",
-		InteractiveDefault:   false,
-		PlainText:            false,
-		ConfirmDelete:        true,
-		ListSpacing:          "space",
-		FunctionsDir:         functionsDir,
-		AliasFile:            aliasFile,
-		Shell:                detectedShell,
-		IndexFolders:         []string{},
-		CacheInterval:        300,
-		ScriptIcons:          map[string]string{},
+		Editor:                 "nvim",
+		Headings:               "15",
+		Primary:                "02",
+		Secondary:              "06",
+		Text:                   "07",
+		TextHighlight:          "06",
+		DescriptionHighlight:   "05",
+		Tags:                   "13",
+		Flags:                  "12",
+		Muted:                  "08",
+		Accent:                 "13",
+		Border:                 "08",
+		Error:                  "01",
+		Success:                "02",
+		InteractiveDefault:     false,
+		PlainText:              false,
+		ConfirmDelete:          true,
+		ListSpacing:            "space",
+		DefaultInteractive:     false,
+		DefaultFuncType:        "script",
+		OpenInEditor:           true,
+		FunctionsDir:           functionsDir,
+		AliasFile:              aliasFile,
+		Shell:                  detectedShell,
+		IndexFolders:           []string{},
+		CacheInterval:          300,
+		ScriptIcons:            map[string]string{},
 		AutoAliasSeparator:     "",
 		AutoAliasLowercase:     true,
 		DefaultAliasPartLength: 1, // Take 1 character from each part by default
 		HomeIcon:               "~",
-		DefaultSortBy:        "newest",
-		FunctionAlias:        "true",
-		InteractiveAlias:     "al",
+		DefaultSortBy:          "newest",
+		FunctionAlias:          "true",
+		InteractiveAlias:       "al",
 	}
 }
 
