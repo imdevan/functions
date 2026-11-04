@@ -939,6 +939,216 @@ func (m *Manager) valueReferences(value, target string) bool {
 	return false
 }
 
+// UpdateFunction renames a function file and/or changes its description
+// while keeping the rest of its contents. When the name changes:
+//   - the file is renamed if its file name matches the old name,
+//   - "# Function:"/"# Script:" headers, the function definition, and
+//     in-file alias lines pointing to the old name are updated,
+//   - index source lines and aliases pointing to the file follow the move,
+//   - an alias named after the old name (the script default) is renamed.
+func (m *Manager) UpdateFunction(name, newName, description string) (domain.Alias, error) {
+	existing, err := m.Get(name)
+	if err != nil {
+		return domain.Alias{}, err
+	}
+	if !existing.Type.IsFile() || existing.SourceFile == "" {
+		return domain.Alias{}, fmt.Errorf("'%s' is not a function file", name)
+	}
+	oldName := existing.Name
+	if newName == "" {
+		newName = oldName
+	}
+	if !IsValidAlias(newName) {
+		return domain.Alias{}, ErrInvalidAlias
+	}
+	if IsReservedKeyword(newName) {
+		return domain.Alias{}, ErrReservedAlias
+	}
+
+	oldPath := existing.SourceFile
+	newPath := oldPath
+	ext := filepath.Ext(oldPath)
+	if newName != oldName && strings.TrimSuffix(filepath.Base(oldPath), ext) == oldName {
+		newPath = filepath.Join(filepath.Dir(oldPath), newName+ext)
+	}
+	if newName != oldName {
+		if other, err := m.Get(newName); err == nil && !m.samePath(other.SourceFile, oldPath) {
+			return domain.Alias{}, fmt.Errorf("'%s' already exists", newName)
+		}
+		if newPath != oldPath {
+			if _, err := os.Stat(newPath); err == nil {
+				return domain.Alias{}, fmt.Errorf("%s already exists", newPath)
+			}
+		}
+	}
+
+	info, err := os.Stat(oldPath)
+	if err != nil {
+		return domain.Alias{}, err
+	}
+	data, err := os.ReadFile(oldPath)
+	if err != nil {
+		return domain.Alias{}, err
+	}
+	content := updateFunctionContent(string(data), oldName, newName, description)
+
+	if newPath != oldPath {
+		if err := os.Rename(oldPath, newPath); err != nil {
+			return domain.Alias{}, err
+		}
+	}
+	if err := os.WriteFile(newPath, []byte(content), info.Mode().Perm()); err != nil {
+		return domain.Alias{}, err
+	}
+
+	if newPath != oldPath {
+		if err := m.moveIndexSources(oldPath, newPath); err != nil {
+			return domain.Alias{}, err
+		}
+	}
+	if err := m.updateAliasesFor(oldPath, newPath, oldName, newName); err != nil {
+		return domain.Alias{}, err
+	}
+	return m.Get(newName)
+}
+
+var (
+	headerNameRe = regexp.MustCompile(`^(\s*#\s*(?:Function|Script|Alias):\s*)(\S+)(\s*)$`)
+	descHeaderRe = regexp.MustCompile(`^(\s*#\s*Description:)(.*)$`)
+	nameHeaderRe = regexp.MustCompile(`^\s*#\s*(?:Function|Script):`)
+)
+
+// updateFunctionContent applies a rename and description change to file content.
+func updateFunctionContent(content, oldName, newName, description string) string {
+	lines := strings.Split(content, "\n")
+	var defRe, aliasRe *regexp.Regexp
+	if newName != oldName {
+		q := regexp.QuoteMeta(oldName)
+		defRe = regexp.MustCompile(`^(\s*(?:function\s+)?)` + q + `(\s*\(\)|\s*\{|\s*$)`)
+		aliasRe = regexp.MustCompile(`^(\s*alias\s+[^=\s]+=)(["']?)` + q + `(["']?\s*(?:#.*)?)$`)
+	}
+
+	descDone := false
+	headerIdx := -1
+	for i, line := range lines {
+		if nameHeaderRe.MatchString(line) && headerIdx < 0 {
+			headerIdx = i
+		}
+		if match := descHeaderRe.FindStringSubmatch(line); match != nil && !descDone {
+			if strings.TrimSpace(match[2]) != description {
+				lines[i] = strings.TrimRight(match[1]+" "+description, " ")
+			}
+			descDone = true
+			continue
+		}
+		if newName == oldName {
+			continue
+		}
+		if match := headerNameRe.FindStringSubmatch(line); match != nil && match[2] == oldName {
+			lines[i] = match[1] + newName + match[3]
+			continue
+		}
+		if defRe.MatchString(line) {
+			lines[i] = defRe.ReplaceAllString(line, "${1}"+newName+"${2}")
+			continue
+		}
+		if aliasRe.MatchString(line) {
+			lines[i] = aliasRe.ReplaceAllString(line, "${1}${2}"+newName+"${3}")
+		}
+	}
+
+	if !descDone && description != "" {
+		insertAt := 0
+		if headerIdx >= 0 {
+			insertAt = headerIdx + 1
+		} else if len(lines) > 0 && strings.HasPrefix(lines[0], "#!") {
+			insertAt = 1
+		}
+		lines = append(lines[:insertAt], append([]string{"# Description: " + description}, lines[insertAt:]...)...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// moveIndexSources rewrites index source lines for oldPath to point at newPath,
+// keeping the original path style (e.g. $func_path/...).
+func (m *Manager) moveIndexSources(oldPath, newPath string) error {
+	indexFile := m.IndexFile()
+	data, err := os.ReadFile(indexFile)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	changed := false
+	for i, line := range lines {
+		if m.lineSources(line, oldPath) {
+			lines[i] = m.replacePathTokens(line, oldPath, newPath)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return os.WriteFile(indexFile, []byte(strings.Join(lines, "\n")), 0o644)
+}
+
+// updateAliasesFor points aliases at newPath and renames the alias named
+// oldName (if it points to the file or is the file's default alias).
+func (m *Manager) updateAliasesFor(oldPath, newPath, oldName, newName string) error {
+	data, err := os.ReadFile(m.filePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	aliases, err := m.parseShellScript(string(data))
+	if err != nil {
+		return err
+	}
+	changed := false
+	for i, a := range aliases {
+		if !m.valueReferences(a.Value, oldPath) {
+			continue
+		}
+		if newPath != oldPath {
+			aliases[i].Value = m.replacePathTokens(a.Value, oldPath, newPath)
+		}
+		if a.Name == oldName && newName != oldName {
+			aliases[i].Name = newName
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return m.generateShellScript(aliases)
+}
+
+// replacePathTokens replaces words in s that resolve to oldPath, swapping the
+// file name so the original style ($HOME, $func_path, ...) is kept.
+func (m *Manager) replacePathTokens(s, oldPath, newPath string) string {
+	oldBase, newBase := filepath.Base(oldPath), filepath.Base(newPath)
+	fields := strings.Fields(s)
+	for _, field := range fields {
+		if !m.samePath(m.resolveShellPath(field), oldPath) {
+			continue
+		}
+		trimmed := strings.Trim(field, `"'`)
+		if !strings.HasSuffix(trimmed, oldBase) {
+			continue
+		}
+		replacement := strings.Replace(field, trimmed, strings.TrimSuffix(trimmed, oldBase)+newBase, 1)
+		s = strings.Replace(s, field, replacement, 1)
+	}
+	if m.samePath(m.resolveShellPath(strings.TrimSpace(s)), oldPath) {
+		return newPath
+	}
+	return s
+}
+
 // RunScript executes a script by name with given arguments.
 func (m *Manager) RunScript(scriptName string, args []string) error {
 	aliases, err := m.Load()

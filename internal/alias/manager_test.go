@@ -509,3 +509,111 @@ func TestManager_RemoveUpdatesBarrels(t *testing.T) {
 		t.Errorf("lib removal should only delete the file, got %+v", res)
 	}
 }
+
+func TestManager_UpdateFunctionRenameScript(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	aliasFile := filepath.Join(fnDir, "scripts", "aliases.zsh")
+	m := NewManagerWithDir(fnDir, aliasFile, "zsh", "", "", nil).WithTemplates(testTemplates)
+	if err := m.Add(domain.Alias{Name: "old", Type: domain.TypeScript}); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(fnDir, "scripts", "old.zsh")
+	body := "#!/usr/bin/env zsh\n# Script: old\n# Alias: old\n\necho \"my precious code\"\n"
+	_ = os.WriteFile(oldPath, []byte(body), 0o755)
+	f, _ := os.OpenFile(aliasFile, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString("alias o2=\"zsh " + oldPath + "\"\nalias keep=\"echo keep\"\n")
+	f.Close()
+
+	updated, err := m.UpdateFunction("old", "new", "now described")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPath := filepath.Join(fnDir, "scripts", "new.zsh")
+	if updated.SourceFile != newPath {
+		t.Errorf("SourceFile = %q, want %q", updated.SourceFile, newPath)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Error("old file still exists")
+	}
+	data, _ := os.ReadFile(newPath)
+	want := "#!/usr/bin/env zsh\n# Script: new\n# Description: now described\n# Alias: new\n\necho \"my precious code\"\n"
+	if string(data) != want {
+		t.Errorf("content =\n%s\nwant\n%s", data, want)
+	}
+	if info, _ := os.Stat(newPath); info.Mode().Perm()&0o100 == 0 {
+		t.Error("script lost executable bit")
+	}
+	aliases, _ := os.ReadFile(aliasFile)
+	for _, wantLine := range []string{`alias new="` + newPath + `"`, `alias o2="zsh ` + newPath + `"`, `alias keep="echo keep"`} {
+		if !strings.Contains(string(aliases), wantLine) {
+			t.Errorf("alias file missing %q:\n%s", wantLine, aliases)
+		}
+	}
+	if strings.Contains(string(aliases), "old") {
+		t.Errorf("alias file still references old:\n%s", aliases)
+	}
+}
+
+func TestManager_UpdateFunctionRenameGlobal(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	m := NewManagerWithDir(fnDir, filepath.Join(fnDir, "scripts", "aliases.zsh"), "zsh", "", "", nil).WithTemplates(testTemplates)
+	_ = os.MkdirAll(filepath.Join(fnDir, "global"), 0o755)
+	oldPath := filepath.Join(fnDir, "global", "greet.zsh")
+	_ = os.WriteFile(oldPath, []byte("# Function: greet\n# Description: hi\n\nfunction greet() {\n  echo greet body\n}\nalias gr=\"greet\"\n"), 0o644)
+	indexFile := filepath.Join(fnDir, "index.zsh")
+	_ = os.WriteFile(indexFile, []byte("func_path=\"$HOME/.functions\"\nsource $func_path/global/greet.zsh # greet\nsource $func_path/global/greeter.zsh\n"), 0o644)
+	t.Setenv("func_path", "")
+
+	if _, err := m.UpdateFunction("greet", "hello", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(fnDir, "global", "hello.zsh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# Function: hello\n# Description: hi\n\nfunction hello() {\n  echo greet body\n}\nalias gr=\"hello\"\n"
+	if string(data) != want {
+		t.Errorf("content =\n%s\nwant\n%s", data, want)
+	}
+	idx, _ := os.ReadFile(indexFile)
+	wantIdx := "func_path=\"$HOME/.functions\"\nsource $func_path/global/hello.zsh # greet\nsource $func_path/global/greeter.zsh\n"
+	if string(idx) != wantIdx {
+		t.Errorf("index =\n%s\nwant\n%s", idx, wantIdx)
+	}
+}
+
+func TestManager_UpdateFunctionHeaderNameDiffersFromFile(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	_ = os.MkdirAll(fnDir, 0o755)
+	path := filepath.Join(fnDir, "utils.zsh")
+	_ = os.WriteFile(path, []byte("# Function: vim_function\nvim_function() { :; }\nother() { :; }\n"), 0o644)
+	m := NewManagerWithDir(fnDir, "", "zsh", "", "", nil)
+
+	updated, err := m.UpdateFunction("vim_function", "vf", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SourceFile != path {
+		t.Errorf("file should not be renamed, got %q", updated.SourceFile)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != "# Function: vf\nvf() { :; }\nother() { :; }\n" {
+		t.Errorf("unexpected content:\n%s", data)
+	}
+}
+
+func TestManager_UpdateFunctionConflict(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	m := NewManagerWithDir(fnDir, filepath.Join(fnDir, "scripts", "aliases.zsh"), "zsh", "", "", nil).WithTemplates(testTemplates)
+	for _, n := range []string{"a", "b"} {
+		if err := m.Add(domain.Alias{Name: n, Type: domain.TypeLib}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.UpdateFunction("a", "b", ""); err == nil {
+		t.Error("expected conflict error")
+	}
+	if _, err := os.Stat(filepath.Join(fnDir, "lib", "a.zsh")); err != nil {
+		t.Error("original file should be untouched on conflict")
+	}
+}

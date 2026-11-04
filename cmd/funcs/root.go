@@ -244,7 +244,18 @@ func runAliasFormWorkflow(
 
 	fName, fValue, fDesc := fm.Values()
 
-	// If the name changed and we are editing an existing one, delete the old one
+	// Existing function files are edited in place (rename/description) so
+	// their contents and barrel entries are kept.
+	if exists && isEdit && initialAlias.Type.IsFile() {
+		updated, err := aliasManager.UpdateFunction(initialAlias.Name, fName, fDesc)
+		if err != nil {
+			return err
+		}
+		printSuccess(cfg, "updated", updated.Name, updated.SourceFile)
+		return nil
+	}
+
+	// If the name changed and we are editing an existing alias, delete the old one
 	if exists && isEdit && fName != initialAlias.Name {
 		if err := aliasManager.Delete(initialAlias.Name); err != nil {
 			return err
@@ -526,6 +537,18 @@ func (m aliasListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var oldAl domain.Alias
 			var loadErr error
 			oldAl, loadErr = m.manager.Get(m.editingAlias)
+
+			// Function files are renamed/updated in place, keeping their contents.
+			if loadErr == nil && oldAl.Type.IsFile() {
+				if _, err := m.manager.UpdateFunction(oldAl.Name, nameInput, descInput); err != nil {
+					m.message = fmt.Sprintf("✗ Failed to update: %s", err)
+				} else {
+					m.reloadList()
+				}
+				m.editModel = nil
+				m.updateTitle()
+				return m, nil
+			}
 
 			// If the name changed, delete the old one
 			if m.editingAlias != nameInput {
