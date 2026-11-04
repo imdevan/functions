@@ -42,7 +42,13 @@ eject-templates
 
 
 ## Feature 1: fix interactive list view
-- [ ] 1.1 should show files in functions in ~/.functions
+- [x] 1.1 should show files in functions in ~/.functions
+  - [x] 1.1.1 recursively scan `functions_dir` (not only global/lib/scripts); other files typed `function`
+  - [x] 1.1.2 follow symlinks (stowed ~/.functions) with loop protection
+  - [x] 1.1.3 skip barrel files (index.*, scripts/aliases.*), hidden files, *.zwc, and index_folders matches
+  - [x] 1.1.4 interactive view uses configured `functions_dir`; title shows "Functions"
+  - [x] 1.1.5 delete removes `function` type files
+  - [x] 1.1.6 ignore invalid `# Function:` header names (fall back to filename)
 ## Feature 2: refactor add
 - [ ] 2.1 config options
   default_interactive = false

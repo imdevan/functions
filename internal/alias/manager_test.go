@@ -74,46 +74,46 @@ func TestManager_AddAndGet(t *testing.T) {
 func TestManager_IndexFolders(t *testing.T) {
 	tmpDir := t.TempDir()
 	defaultFile := filepath.Join(tmpDir, "aliases.sh")
-	
+
 	// Create another file in a folder to scan
 	scanDir := filepath.Join(tmpDir, "dotfiles")
 	if err := os.MkdirAll(scanDir, 0o755); err != nil {
 		t.Fatalf("failed to create scan dir: %v", err)
 	}
-	
+
 	customFile := filepath.Join(scanDir, "custom.sh")
 	content := "alias custom='echo scan' # custom description\n"
 	if err := os.WriteFile(customFile, []byte(content), 0o644); err != nil {
 		t.Fatalf("failed to write custom file: %v", err)
 	}
-	
+
 	m := NewManager(defaultFile, "bash", "true", "al", []string{filepath.Join(scanDir, "*.sh")})
-	
+
 	aliases, err := m.Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	
+
 	if len(aliases) != 1 {
 		t.Fatalf("expected 1 alias, got %d", len(aliases))
 	}
-	
+
 	if aliases[0].Name != "custom" || aliases[0].Value != "echo scan" || aliases[0].Description != "custom description" {
 		t.Errorf("loaded alias is not correct: %+v", aliases[0])
 	}
-	
+
 	// Try updating the custom alias and check if it writes back to the correct file
 	aliases[0].Value = "echo updated"
 	if err := m.Add(aliases[0]); err != nil {
 		t.Fatalf("Add() update error = %v", err)
 	}
-	
+
 	// Read custom file to verify it was updated
 	data, err := os.ReadFile(customFile)
 	if err != nil {
 		t.Fatalf("failed to read custom file: %v", err)
 	}
-	
+
 	expectedContent := "alias custom=\"echo updated\" # custom description\n"
 	if string(data) != expectedContent {
 		t.Errorf("custom file content = %q, want %q", string(data), expectedContent)
@@ -128,33 +128,33 @@ func TestManager_FormatSingleAlias(t *testing.T) {
 		wantFormat string
 	}{
 		{
-			name:  "bash simple no quotes",
-			shell: "bash",
-			alias: domain.Alias{Name: "t1", Value: "echo hi"},
+			name:       "bash simple no quotes",
+			shell:      "bash",
+			alias:      domain.Alias{Name: "t1", Value: "echo hi"},
 			wantFormat: "alias t1=\"echo hi\"\n",
 		},
 		{
-			name:  "bash with double quotes in value",
-			shell: "bash",
-			alias: domain.Alias{Name: "t1", Value: `echo "hi"`},
+			name:       "bash with double quotes in value",
+			shell:      "bash",
+			alias:      domain.Alias{Name: "t1", Value: `echo "hi"`},
 			wantFormat: "alias t1=\"echo 'hi'\"\n",
 		},
 		{
-			name:  "bash with single quotes in value",
-			shell: "bash",
-			alias: domain.Alias{Name: "t1", Value: "echo 'hi'"},
+			name:       "bash with single quotes in value",
+			shell:      "bash",
+			alias:      domain.Alias{Name: "t1", Value: "echo 'hi'"},
 			wantFormat: "alias t1=\"echo 'hi'\"\n",
 		},
 		{
-			name:  "bash with description",
-			shell: "bash",
-			alias: domain.Alias{Name: "t1", Value: "echo hi", Description: "simple test"},
+			name:       "bash with description",
+			shell:      "bash",
+			alias:      domain.Alias{Name: "t1", Value: "echo hi", Description: "simple test"},
 			wantFormat: "alias t1=\"echo hi\" # simple test\n",
 		},
 		{
-			name:  "nushell with double quotes in value",
-			shell: "nushell",
-			alias: domain.Alias{Name: "t1", Value: `echo "hi"`, Description: "nu test"},
+			name:       "nushell with double quotes in value",
+			shell:      "nushell",
+			alias:      domain.Alias{Name: "t1", Value: `echo "hi"`, Description: "nu test"},
 			wantFormat: "alias t1 = \"echo 'hi'\" # nu test\n",
 		},
 	}
@@ -260,4 +260,108 @@ func findSubstring(s, substr string) bool {
 	return false
 }
 
+func TestManager_LoadAllFunctionFiles(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	aliasFile := filepath.Join(fnDir, "scripts", "aliases.sh")
 
+	files := map[string]string{
+		"index.sh":           "source ./gpt.sh\n",
+		"gpt.sh":             "# Function: gpt\n# Description: ask gpt\n",
+		"math.sh":            "math() { :; }\n",
+		"shared/colors.sh":   "colors() { :; }\n",
+		"global/g.sh":        "g() { :; }\n",
+		"lib/l.sh":           "l() { :; }\n",
+		"scripts/s.sh":       "echo s\n",
+		"scripts/aliases.sh": "alias ss=\"s\"\n",
+		"math.sh.zwc":        "compiled",
+		".git/config":        "ignored",
+		".hidden.sh":         "ignored",
+	}
+	for rel, content := range files {
+		p := filepath.Join(fnDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m := NewManagerWithDir(fnDir, aliasFile, "sh", "true", "al", nil)
+	items, err := m.Load()
+	if err != nil {
+		t.Fatalf("Load error = %v", err)
+	}
+
+	got := map[string]domain.FunctionType{}
+	for _, it := range items {
+		got[it.Name] = it.Type
+	}
+
+	want := map[string]domain.FunctionType{
+		"gpt":    domain.TypeFunction,
+		"math":   domain.TypeFunction,
+		"colors": domain.TypeFunction,
+		"g":      domain.TypeGlobal,
+		"l":      domain.TypeLib,
+		"s":      domain.TypeScript,
+		"ss":     domain.TypeAlias,
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d items %v, want %d", len(got), got, len(want))
+	}
+	for name, typ := range want {
+		if got[name] != typ {
+			t.Errorf("item %q type = %q, want %q", name, got[name], typ)
+		}
+	}
+	for _, excluded := range []string{"index", "aliases", "config", ".hidden"} {
+		if _, ok := got[excluded]; ok {
+			t.Errorf("expected %q to be excluded", excluded)
+		}
+	}
+
+	// Deleting a root-level function removes its file.
+	if err := m.Delete("math"); err != nil {
+		t.Fatalf("Delete error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fnDir, "math.sh")); !os.IsNotExist(err) {
+		t.Errorf("expected math.sh to be removed")
+	}
+}
+
+func TestManager_LoadSymlinkedFunctionsDir(t *testing.T) {
+	tmp := t.TempDir()
+	realDir := filepath.Join(tmp, "dotfiles", ".functions")
+	if err := os.MkdirAll(filepath.Join(realDir, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(realDir, "a.sh"), []byte("# Function: ${function_name}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(realDir, "shared", "b.sh"), []byte("b() { :; }\n"), 0o644)
+	// Symlink loop must not hang.
+	_ = os.Symlink(realDir, filepath.Join(realDir, "shared", "loop"))
+
+	link := filepath.Join(tmp, ".functions")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManagerWithDir(link, "", "sh", "true", "al", nil)
+	items, err := m.Load()
+	if err != nil {
+		t.Fatalf("Load error = %v", err)
+	}
+	names := map[string]string{}
+	for _, it := range items {
+		names[it.Name] = it.SourceFile
+	}
+	if len(names) != 2 {
+		t.Fatalf("expected 2 items, got %v", names)
+	}
+	if names["a"] != filepath.Join(link, "a.sh") {
+		t.Errorf("a source = %q, want path under symlinked dir", names["a"])
+	}
+	if _, ok := names["b"]; !ok {
+		t.Errorf("expected shared/b.sh to be listed")
+	}
+}

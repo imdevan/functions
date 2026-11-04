@@ -277,14 +277,14 @@ func runAliasFormWorkflow(
 }
 
 func runInteractive(cmd *cobra.Command, opts *rootOptions, cfg domain.Config) error {
-	aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	aliasManager := alias.NewManagerWithDir(cfg.ResolvedFunctionsDir(), cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
 	aliases, err := aliasManager.Load()
 	if err != nil {
 		return err
 	}
 
 	if len(aliases) == 0 {
-		cmd.Println("No aliases found. Add one with: aliases [name]")
+		cmd.Printf("No functions found in %s. Add one with: %s add [name]\n", aliasManager.FunctionsDir(), name)
 		return nil
 	}
 
@@ -330,7 +330,7 @@ func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *al
 	})
 
 	listModel := ui.NewListModel(items, delegate, 80, 20, theme)
-	listModel.Title = fmt.Sprintf("%s Aliases (%d)", icon.Bookmarks.String(), len(items))
+	listModel.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), len(items))
 	listModel.SetShowStatusBar(false)
 	listModel.SetFilteringEnabled(true)
 
@@ -412,12 +412,12 @@ func (m *aliasListModel) updateTitle() {
 
 	if m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied {
 		if visibleCount != totalCount {
-			m.list.Title = fmt.Sprintf("%s Aliases (%d/%d)", icon.Bookmarks.String(), visibleCount, totalCount)
+			m.list.Title = fmt.Sprintf("%s Functions (%d/%d)", icon.Bookmarks.String(), visibleCount, totalCount)
 		} else {
-			m.list.Title = fmt.Sprintf("%s Aliases (%d)", icon.Bookmarks.String(), totalCount)
+			m.list.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), totalCount)
 		}
 	} else {
-		m.list.Title = fmt.Sprintf("%s Aliases (%d)", icon.Bookmarks.String(), totalCount)
+		m.list.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), totalCount)
 	}
 }
 

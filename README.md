@@ -45,6 +45,8 @@ Default storage directory: `~/.functions`
 - **`lib`**: Library functions imported by other functions via `source "$FUNCTIONS_ROOT/lib/<lib_name>.sh"`.
 - **`scripts`**: Standalone executable scripts triggered via `fm run <script_name>` or automatically created script aliases in `scripts/aliases.zsh`.
 
+The interactive browser (`fm`) lists every file under `functions_dir`, including subfolders. Files outside `global`, `lib`, and `scripts` show up as `[function]`. Barrel files (`index.*`, `scripts/aliases.*`), hidden files, and `*.zwc` files are skipped. Symlinks are followed, so a stowed `~/.functions` works.
+
 ## Configuration
 
 Configuration location: `~/.config/functions/config.toml`

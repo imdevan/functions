@@ -82,6 +82,11 @@ type Manager struct {
 	interactiveAlias string
 	indexFolders     []string
 	shellAdapter     *shell.Adapter
+	// scanAll enables listing every file under functionsDir. When false only
+	// the global, lib, and scripts folders are scanned; this is used when the
+	// functions dir is inferred from the alias file location and may not be a
+	// dedicated functions directory.
+	scanAll bool
 }
 
 // NewManager creates a new alias/function manager.
@@ -91,9 +96,11 @@ func NewManager(filePath string, shellType string, functionAlias string, interac
 	grandParent := filepath.Dir(parent)
 
 	functionsDir := grandParent
+	scanAll := true
 	baseParent := filepath.Base(parent)
 	if baseParent != "scripts" && baseParent != "global" && baseParent != "lib" {
 		functionsDir = parent
+		scanAll = false
 	}
 	return &Manager{
 		functionsDir:     functionsDir,
@@ -103,6 +110,7 @@ func NewManager(filePath string, shellType string, functionAlias string, interac
 		interactiveAlias: interactiveAlias,
 		indexFolders:     indexFolders,
 		shellAdapter:     shell.New(shellType),
+		scanAll:          scanAll,
 	}
 }
 
@@ -125,6 +133,7 @@ func NewManagerWithDir(functionsDir string, filePath string, shellType string, f
 		interactiveAlias: interactiveAlias,
 		indexFolders:     indexFolders,
 		shellAdapter:     shell.New(shellType),
+		scanAll:          true,
 	}
 }
 
@@ -138,29 +147,10 @@ func (m *Manager) Load() ([]domain.Alias, error) {
 	var allAliases []domain.Alias
 	seen := make(map[string]bool)
 
-	// 1. Load functions from ~/.functions/global, lib, scripts
-	globals := m.loadDirectoryFunctions(filepath.Join(m.functionsDir, "global"), domain.TypeGlobal)
-	for _, g := range globals {
-		if !seen[g.Name] {
-			allAliases = append(allAliases, g)
-			seen[g.Name] = true
-		}
-	}
-
-	libs := m.loadDirectoryFunctions(filepath.Join(m.functionsDir, "lib"), domain.TypeLib)
-	for _, l := range libs {
-		if !seen[l.Name] {
-			allAliases = append(allAliases, l)
-			seen[l.Name] = true
-		}
-	}
-
-	scripts := m.loadDirectoryFunctions(filepath.Join(m.functionsDir, "scripts"), domain.TypeScript)
-	for _, s := range scripts {
-		if !seen[s.Name] {
-			allAliases = append(allAliases, s)
-			seen[s.Name] = true
-		}
+	// 1. Load every function file under the functions directory (e.g. ~/.functions)
+	for _, fn := range m.loadFunctionFiles() {
+		allAliases = append(allAliases, fn)
+		seen[fn.Name] = true
 	}
 
 	// 2. Load from default alias file
@@ -213,29 +203,110 @@ func (m *Manager) Load() ([]domain.Alias, error) {
 	return allAliases, nil
 }
 
-func (m *Manager) loadDirectoryFunctions(dirPath string, fnType domain.FunctionType) []domain.Alias {
+// loadFunctionFiles walks the functions directory recursively and returns an
+// entry for every function file. The type is derived from the top-level
+// folder (global, lib, scripts); files elsewhere are typed as TypeFunction
+// (only included when scanAll is set). Symlinks (including a symlinked
+// functions dir, e.g. from GNU stow) are followed. Barrel files (root index.*,
+// scripts/aliases.*), the alias file, files matched by index_folders, hidden
+// entries and compiled zsh files (*.zwc) are skipped.
+func (m *Manager) loadFunctionFiles() []domain.Alias {
 	var results []domain.Alias
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
+	root := m.functionsDir
+	if root == "" {
 		return results
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if fnType == domain.TypeScript && strings.HasPrefix(name, "aliases.") {
-			continue
-		}
-		filePath := filepath.Join(dirPath, name)
-		data, err := os.ReadFile(filePath)
-		if err != nil {
-			continue
-		}
-		item := m.parseFunctionFile(name, string(data), fnType, filePath)
-		results = append(results, item)
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return results
 	}
+
+	// Files matched by index_folders are alias files, parsed separately in Load.
+	skip := map[string]bool{m.filePath: true}
+	for _, pattern := range m.indexFolders {
+		matches, _ := filepath.Glob(expandPath(pattern))
+		for _, match := range matches {
+			skip[match] = true
+		}
+	}
+
+	visited := make(map[string]bool)
+	var walk func(dir, rel string)
+	walk = func(dir, rel string) {
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil || visited[real] {
+			return
+		}
+		visited[real] = true
+
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			path := filepath.Join(dir, name)
+			info, err := os.Stat(path) // follows symlinks
+			if err != nil {
+				continue
+			}
+			entryRel := filepath.Join(rel, name)
+
+			if info.IsDir() {
+				if !m.scanAll && functionTypeForDir(entryRel) == domain.TypeFunction {
+					continue
+				}
+				walk(path, entryRel)
+				continue
+			}
+			if !info.Mode().IsRegular() || skip[path] || strings.HasSuffix(name, ".zwc") {
+				continue
+			}
+			if isBarrelFile(rel, name) {
+				continue
+			}
+			fnType := functionTypeForDir(rel)
+			if !m.scanAll && fnType == domain.TypeFunction {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			results = append(results, m.parseFunctionFile(name, string(data), fnType, path))
+		}
+	}
+	walk(root, ".")
 	return results
+}
+
+// functionTypeForDir maps a directory (relative to the functions dir) to a function type.
+func functionTypeForDir(relDir string) domain.FunctionType {
+	top := strings.Split(filepath.ToSlash(relDir), "/")[0]
+	switch top {
+	case "global":
+		return domain.TypeGlobal
+	case "lib":
+		return domain.TypeLib
+	case "scripts":
+		return domain.TypeScript
+	default:
+		return domain.TypeFunction
+	}
+}
+
+// isBarrelFile reports whether a file is a barrel (a file that only sources others).
+func isBarrelFile(relDir, name string) bool {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	switch filepath.ToSlash(relDir) {
+	case ".":
+		return base == "index"
+	case "scripts":
+		return base == "aliases"
+	}
+	return false
 }
 
 func (m *Manager) parseFunctionFile(filename string, content string, fnType domain.FunctionType, filePath string) domain.Alias {
@@ -251,12 +322,12 @@ func (m *Manager) parseFunctionFile(filename string, content string, fnType doma
 			description = strings.TrimSpace(strings.TrimPrefix(line, "# Description:"))
 		} else if strings.HasPrefix(line, "# Function:") {
 			fnVal := strings.TrimSpace(strings.TrimPrefix(line, "# Function:"))
-			if fnVal != "" {
+			if IsValidAlias(fnVal) {
 				funcName = fnVal
 			}
 		} else if strings.HasPrefix(line, "# Script:") {
 			scriptVal := strings.TrimSpace(strings.TrimPrefix(line, "# Script:"))
-			if scriptVal != "" {
+			if IsValidAlias(scriptVal) {
 				funcName = scriptVal
 			}
 		} else if strings.HasPrefix(line, "# Alias:") {
@@ -591,7 +662,7 @@ func (m *Manager) Delete(name string) error {
 		return err
 	}
 
-	if existing.SourceFile != "" && (existing.Type == domain.TypeGlobal || existing.Type == domain.TypeLib || existing.Type == domain.TypeScript) {
+	if existing.SourceFile != "" && existing.Type.IsFile() {
 		_ = os.Remove(existing.SourceFile)
 		if existing.AliasName != "" {
 			_ = m.writeAliasToFile(m.filePath, domain.Alias{Name: existing.AliasName}, true)
