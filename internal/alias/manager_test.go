@@ -617,3 +617,112 @@ func TestManager_UpdateFunctionConflict(t *testing.T) {
 		t.Error("original file should be untouched on conflict")
 	}
 }
+
+func TestManager_Sync(t *testing.T) {
+	fnDir := filepath.Join(t.TempDir(), ".functions")
+	aliasFile := filepath.Join(fnDir, "scripts", "aliases.zsh")
+	m := NewManagerWithDir(fnDir, aliasFile, "zsh", "", "", nil)
+	t.Setenv("func_path", "")
+
+	write := func(rel, content string) {
+		p := filepath.Join(fnDir, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("global/in_index.zsh", "")
+	write("global/not_in_index.zsh", "")
+	write("lib/l.zsh", "")
+	write("scripts/aliased.zsh", "")
+	write("scripts/header.zsh", "# Alias: hd\n")
+	write("scripts/plain.zsh", "")
+	write("scripts/taken.zsh", "")
+	write("root.zsh", "")
+	write("index.zsh", strings.Join([]string{
+		`func_path="$HOME/.functions"`,
+		`source $func_path/global/in_index.zsh`,
+		`source $func_path/global/gone.zsh # removed`,
+		`source $func_path/root.zsh`,
+		`source $func_path/shared/*.zsh`,
+		`source /etc/outside-functions-dir.sh`,
+		`# source $func_path/commented.zsh`,
+		``,
+	}, "\n"))
+	write("scripts/aliases.zsh", strings.Join([]string{
+		`alias aliased="` + filepath.Join(fnDir, "scripts", "aliased.zsh") + `"`,
+		`alias taken="echo something else"`,
+		`alias dead="` + filepath.Join(fnDir, "scripts", "dead.zsh") + `"`,
+		`alias deadrun="zsh $HOME/does-not-matter/x.zsh"`,
+		`alias cdhome="cd $HOME"`,
+		`alias rel="git log --format=a/b"`,
+		``,
+	}, "\n"))
+
+	plan, err := m.PlanSync()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	join := func(items []string) string { return strings.Join(items, ",") }
+	var missingSources []string
+	for _, p := range plan.MissingSources {
+		missingSources = append(missingSources, strings.TrimPrefix(p, fnDir+"/"))
+	}
+	// alias file is not sourced in index yet either.
+	if join(missingSources) != "global/not_in_index.zsh,scripts/aliases.zsh" {
+		t.Errorf("MissingSources = %v", missingSources)
+	}
+	if len(plan.StaleSources) != 1 || !strings.Contains(plan.StaleSources[0].Text, "gone.zsh") {
+		t.Errorf("StaleSources = %+v", plan.StaleSources)
+	}
+	var newAliases []string
+	for _, a := range plan.MissingAliases {
+		newAliases = append(newAliases, a.Name)
+	}
+	if join(newAliases) != "hd,plain" {
+		t.Errorf("MissingAliases = %v", newAliases)
+	}
+	if len(plan.Conflicts) != 1 || !strings.HasSuffix(plan.Conflicts[0], "taken.zsh") {
+		t.Errorf("Conflicts = %v", plan.Conflicts)
+	}
+	if len(plan.StaleAliases) != 1 || plan.StaleAliases[0].Name != "dead" {
+		t.Errorf("StaleAliases = %+v", plan.StaleAliases)
+	}
+
+	// Remove the stale index line but keep the stale alias.
+	if err := m.ApplySync(plan, plan.StaleSources, nil); err != nil {
+		t.Fatal(err)
+	}
+	idx, _ := os.ReadFile(filepath.Join(fnDir, "index.zsh"))
+	if strings.Contains(string(idx), "gone.zsh") {
+		t.Errorf("stale source not removed:\n%s", idx)
+	}
+	for _, want := range []string{"global/not_in_index.zsh", "scripts/aliases.zsh", "source $func_path/root.zsh", "shared/*.zsh", "# source $func_path/commented.zsh"} {
+		if !strings.Contains(string(idx), want) {
+			t.Errorf("index missing %q:\n%s", want, idx)
+		}
+	}
+	al, _ := os.ReadFile(aliasFile)
+	for _, want := range []string{`alias hd="`, `alias plain="`, `alias dead="`, `alias taken="echo something else"`, `alias rel="git log --format=a/b"`} {
+		if !strings.Contains(string(al), want) {
+			t.Errorf("alias file missing %q:\n%s", want, al)
+		}
+	}
+
+	// Second run: only the kept stale alias remains.
+	plan, err = m.PlanSync()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.MissingSources)+len(plan.StaleSources)+len(plan.MissingAliases) != 0 || len(plan.StaleAliases) != 1 {
+		t.Errorf("unexpected second plan: %+v", plan)
+	}
+	if err := m.ApplySync(plan, nil, []string{"dead"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ = m.PlanSync()
+	if !plan.IsEmpty() {
+		t.Errorf("expected in sync, got %+v", plan)
+	}
+}

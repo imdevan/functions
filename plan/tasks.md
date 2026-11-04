@@ -122,14 +122,17 @@ so that the user may edit them.
 
 
 ## Feature 7: sync
-- update .functions/index file
-  - check that files from lib, global, and, script/aliases are in index
-  - check for sources of files that have been removed. 
-    - prompt user for removal of file references
-  - validate that all scripts have an alias in scripts/aliases
-    - if a script does not have an alias create one with the script name as the alias name
-    - check for aliases to files that have been removed. 
-      - prompt user for removal of aliases as same time as prompt for file removal
+basically the same operation that is run after all other commands as it's own command
+
+- [x] 7.1 `funcs sync` command (`-n/--dry-run` to preview, `-y/--yes` to skip the prompt), reuses the barrel logic from add/remove/edit
+- [x] 7.2 update .functions/index file
+  - [x] 7.2.1 check that files from global and scripts/aliases are in index (libs left out: "not loaded globally" per definitions)
+  - [x] 7.2.2 check for sources of files that have been removed (paths inside the functions dir; globs and `$(...)` skipped)
+    - [x] 7.2.2.1 prompt user for removal of file references
+- [x] 7.3 validate that all scripts have an alias in scripts/aliases
+  - [x] 7.3.1 if a script does not have an alias create one with the script name as the alias name (`# Alias:` header wins; skip with warning if the name is taken)
+  - [x] 7.3.2 check for aliases to files that have been removed.
+    - [x] 7.3.2.1 prompt user for removal of aliases as same time as prompt for file removal (single multi-select, all preselected)
 
 
 

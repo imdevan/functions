@@ -852,21 +852,39 @@ func (m *Manager) removeAliasesFor(target, aliasName string) ([]string, error) {
 // lineSources reports whether a shell line sources target via `source <path>`
 // or `. <path>`. Comments are ignored.
 func (m *Manager) lineSources(line, target string) bool {
-	if i := strings.Index(line, " #"); i >= 0 {
-		line = line[:i]
-	}
-	fields := strings.Fields(line)
-	for i := 0; i < len(fields)-1; i++ {
-		if strings.HasPrefix(fields[i], "#") {
-			return false
-		}
-		if fields[i] == "source" || fields[i] == "." {
-			if m.samePath(m.resolveShellPath(fields[i+1]), target) {
-				return true
-			}
+	for _, path := range m.sourcedPaths(line) {
+		if m.samePath(path, target) {
+			return true
 		}
 	}
 	return false
+}
+
+// sourcedPaths returns the resolved paths a shell line sources via
+// `source <path>` or `. <path>`. Comments are ignored, and dynamic paths
+// (globs, command substitution) are skipped.
+func (m *Manager) sourcedPaths(line string) []string {
+	if i := strings.Index(line, " #"); i >= 0 {
+		line = line[:i]
+	}
+	var paths []string
+	fields := strings.Fields(line)
+	for i := 0; i < len(fields)-1; i++ {
+		if strings.HasPrefix(fields[i], "#") {
+			break
+		}
+		if fields[i] != "source" && fields[i] != "." {
+			continue
+		}
+		token := fields[i+1]
+		if strings.ContainsAny(token, "*?[`") || strings.Contains(token, "$(") {
+			continue
+		}
+		if path := m.resolveShellPath(token); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 // resolveShellPath resolves a path as written in a shell file. Quotes are
@@ -1147,6 +1165,246 @@ func (m *Manager) replacePathTokens(s, oldPath, newPath string) string {
 		return newPath
 	}
 	return s
+}
+
+// SyncPlan lists the barrel changes needed to bring the functions dir in sync.
+type SyncPlan struct {
+	IndexFile      string
+	MissingSources []string       // files to source in the index (globals, alias file)
+	StaleSources   []StaleSource  // index lines sourcing files that no longer exist
+	MissingAliases []domain.Alias // aliases to create for scripts without one
+	StaleAliases   []domain.Alias // aliases pointing to files that no longer exist
+	Conflicts      []string       // scripts whose default alias name is already taken
+}
+
+// StaleSource is an index line that sources a removed file.
+type StaleSource struct {
+	Line int    // 0-based line number in the index file
+	Text string // the line as written
+	Path string // the resolved missing path
+}
+
+// IsEmpty reports whether nothing needs to change.
+func (p SyncPlan) IsEmpty() bool {
+	return len(p.MissingSources) == 0 && len(p.StaleSources) == 0 &&
+		len(p.MissingAliases) == 0 && len(p.StaleAliases) == 0
+}
+
+// PlanSync compares the files in the functions dir with the barrels:
+//   - global files and the scripts alias file must be sourced in the index,
+//   - index lines sourcing missing files inside the functions dir are stale,
+//   - every script needs an alias in the alias file (named by its "# Alias:"
+//     header, else the script name),
+//   - aliases pointing to missing files inside the functions dir are stale.
+func (m *Manager) PlanSync() (SyncPlan, error) {
+	plan := SyncPlan{IndexFile: m.IndexFile()}
+
+	indexLines, err := readLines(plan.IndexFile)
+	if err != nil {
+		return plan, err
+	}
+	aliases, err := m.readAliasFile()
+	if err != nil {
+		return plan, err
+	}
+
+	var globals, scripts []domain.Alias
+	for _, fn := range m.loadFunctionFiles() {
+		switch fn.Type {
+		case domain.TypeGlobal:
+			globals = append(globals, fn)
+		case domain.TypeScript:
+			scripts = append(scripts, fn)
+		}
+	}
+
+	// Scripts without an alias.
+	taken := map[string]bool{}
+	for _, a := range aliases {
+		taken[a.Name] = true
+	}
+	for _, script := range scripts {
+		hasAlias := false
+		for _, a := range aliases {
+			if m.valueReferences(a.Value, script.SourceFile) {
+				hasAlias = true
+				break
+			}
+		}
+		if hasAlias {
+			continue
+		}
+		name := script.AliasName
+		if !IsValidAlias(name) {
+			name = strings.TrimSuffix(filepath.Base(script.SourceFile), filepath.Ext(script.SourceFile))
+		}
+		if taken[name] || !IsValidAlias(name) || IsReservedKeyword(name) {
+			plan.Conflicts = append(plan.Conflicts, script.SourceFile)
+			continue
+		}
+		taken[name] = true
+		plan.MissingAliases = append(plan.MissingAliases, domain.Alias{
+			Name: name, Value: script.SourceFile, Type: domain.TypeAlias,
+		})
+	}
+
+	// Aliases pointing to removed files.
+	for _, a := range aliases {
+		if m.referencesMissingFile(a.Value) {
+			plan.StaleAliases = append(plan.StaleAliases, a)
+		}
+	}
+
+	// Index: missing sources.
+	required := make([]string, 0, len(globals)+1)
+	for _, g := range globals {
+		required = append(required, g.SourceFile)
+	}
+	if _, err := os.Stat(m.filePath); err == nil || len(plan.MissingAliases) > 0 {
+		required = append(required, m.filePath)
+	}
+	for _, path := range required {
+		sourced := false
+		for _, line := range indexLines {
+			if m.lineSources(line, path) {
+				sourced = true
+				break
+			}
+		}
+		if !sourced {
+			plan.MissingSources = append(plan.MissingSources, path)
+		}
+	}
+
+	// Index: stale sources.
+	for i, line := range indexLines {
+		for _, path := range m.sourcedPaths(line) {
+			if m.isMissingManagedFile(path) {
+				plan.StaleSources = append(plan.StaleSources, StaleSource{Line: i, Text: line, Path: path})
+				break
+			}
+		}
+	}
+
+	return plan, nil
+}
+
+// ApplySync applies plan. Missing sources and aliases are always added; only
+// the given stale sources and stale aliases (by name) are removed.
+func (m *Manager) ApplySync(plan SyncPlan, removeSources []StaleSource, removeAliases []string) error {
+	if len(plan.MissingAliases) > 0 || len(removeAliases) > 0 {
+		aliases, err := m.readAliasFile()
+		if err != nil {
+			return err
+		}
+		drop := map[string]bool{}
+		for _, name := range removeAliases {
+			drop[name] = true
+		}
+		kept := aliases[:0]
+		for _, a := range aliases {
+			if !drop[a.Name] {
+				kept = append(kept, a)
+			}
+		}
+		kept = append(kept, plan.MissingAliases...)
+		if err := os.MkdirAll(filepath.Dir(m.filePath), 0o755); err != nil {
+			return err
+		}
+		if err := m.generateShellScript(kept); err != nil {
+			return err
+		}
+	}
+
+	if len(removeSources) > 0 {
+		lines, err := readLines(plan.IndexFile)
+		if err != nil {
+			return err
+		}
+		drop := map[int]bool{}
+		for _, stale := range removeSources {
+			if stale.Line < len(lines) && lines[stale.Line] == stale.Text {
+				drop[stale.Line] = true
+			}
+		}
+		kept := make([]string, 0, len(lines))
+		for i, line := range lines {
+			if !drop[i] {
+				kept = append(kept, line)
+			}
+		}
+		if err := os.WriteFile(plan.IndexFile, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
+			return err
+		}
+	}
+
+	for _, path := range plan.MissingSources {
+		if err := m.ensureIndexSource(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readAliasFile parses the scripts alias file (empty if it does not exist).
+func (m *Manager) readAliasFile() ([]domain.Alias, error) {
+	data, err := os.ReadFile(m.filePath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m.parseShellScript(string(data))
+}
+
+// referencesMissingFile reports whether an alias value runs a file inside the
+// functions dir that no longer exists.
+func (m *Manager) referencesMissingFile(value string) bool {
+	value = strings.TrimSpace(value)
+	if looksLikePath(value) && m.isMissingManagedFile(m.resolveShellPath(value)) {
+		return true
+	}
+	for _, field := range strings.Fields(value) {
+		if looksLikePath(field) && m.isMissingManagedFile(m.resolveShellPath(field)) {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikePath reports whether a word is an absolute, home, or variable-based
+// path (relative words like "a/b" or "--flag=x/y" are not treated as paths).
+func looksLikePath(word string) bool {
+	word = strings.TrimLeft(word, `"'`)
+	if word == "" || strings.ContainsAny(word, "*?[`") || strings.Contains(word, "$(") {
+		return false
+	}
+	return strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || strings.HasPrefix(word, "$")
+}
+
+// isMissingManagedFile reports whether path is inside the functions dir and does not exist.
+func (m *Manager) isMissingManagedFile(path string) bool {
+	if path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(m.functionsDir, path)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	_, err = os.Stat(path)
+	return os.IsNotExist(err)
+}
+
+func readLines(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(string(data), "\n"), nil
 }
 
 // RunScript executes a script by name with given arguments.

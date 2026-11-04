@@ -23,6 +23,7 @@ fm run <script_name> [args...]      # Search for script name and execute it with
 fm config                           # View or edit configuration file in your editor
 fm config init                      # Generate default configuration file
 fm eject-templates [type...] [-f]   # Copy built-in templates (script, global, lib) to ~/.config/funcs/templates
+fm sync [-y] [-n]                   # Update index and script aliases to match the functions dir
 ```
 
 ### Adding functions
@@ -59,6 +60,21 @@ Removing a function deletes its file and cleans up the barrels:
 - aliases that point to the file, or are named in its `# Alias:` header, are removed from `scripts/aliases.*`.
 
 Plain aliases are removed from the file that defines them.
+
+### Syncing barrels
+
+```bash
+fm sync            # apply additions, prompt before removing stale references
+fm sync --dry-run  # (-n) show what would change
+fm sync -y         # remove stale references without prompting
+```
+
+`sync` does the same barrel upkeep as `add`, `remove`, and editing, as a separate command, for when files are changed by hand:
+- sources every `global/` file and `scripts/aliases.*` in the index (libs are not loaded globally, so they are left out)
+- adds an alias for every script that has none, named by its `# Alias:` header or else the script name (skipped with a warning if the name is taken)
+- finds index lines and aliases that point to files in the functions dir that no longer exist, and asks which to remove in one prompt (everything is preselected)
+
+Only paths inside the functions dir are checked. Globs and command substitutions in the index are left alone.
 
 ### Ejecting templates
 
