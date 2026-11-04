@@ -419,3 +419,93 @@ func TestManager_LoadSymlinkedFunctionsDir(t *testing.T) {
 		t.Errorf("expected shared/b.sh to be listed")
 	}
 }
+
+func TestManager_RemoveUpdatesBarrels(t *testing.T) {
+	tmp := t.TempDir()
+	realDir := filepath.Join(tmp, "dotfiles", ".functions")
+	fnDir := filepath.Join(tmp, ".functions") // symlinked, like a stowed ~/.functions
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, fnDir); err != nil {
+		t.Fatal(err)
+	}
+	aliasFile := filepath.Join(fnDir, "scripts", "aliases.zsh")
+	m := NewManagerWithDir(fnDir, aliasFile, "zsh", "", "", nil).WithTemplates(testTemplates)
+
+	for _, fn := range []domain.Alias{
+		{Name: "g1", Type: domain.TypeGlobal},
+		{Name: "g2", Type: domain.TypeGlobal},
+		{Name: "s1", Type: domain.TypeScript},
+		{Name: "l1", Type: domain.TypeLib},
+	} {
+		if err := m.Add(fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Hand-written barrel entries: $func_path style source, a root-level function,
+	// a similarly named file in another folder, and a script alias without a header.
+	indexFile := filepath.Join(fnDir, "index.zsh")
+	idx, _ := os.ReadFile(indexFile)
+	extra := "func_path=\"$HOME/.functions\"\nsource $func_path/global/g1.zsh # dup\nsource $func_path/root.zsh\nsource $func_path/shared/root.zsh\n"
+	_ = os.WriteFile(indexFile, append(idx, []byte(extra)...), 0o644)
+	_ = os.WriteFile(filepath.Join(fnDir, "root.zsh"), []byte("root() { :; }\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(fnDir, "shared"), 0o755)
+	scriptPath := filepath.Join(fnDir, "scripts", "s1.zsh")
+	_ = os.WriteFile(scriptPath, []byte("echo s1\n"), 0o755) // no "# Alias:" header
+	f, _ := os.OpenFile(aliasFile, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString(`alias other="zsh ` + filepath.Join(realDir, "scripts", "s1.zsh") + "\"\nalias keep=\"echo keep\"\n")
+	f.Close()
+
+	// $func_path is not set in the env; it resolves to the functions dir.
+	t.Setenv("func_path", "")
+
+	res, err := m.Remove("g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IndexLines != 2 {
+		t.Errorf("expected 2 index lines removed for g1, got %d", res.IndexLines)
+	}
+	if _, err := os.Stat(filepath.Join(fnDir, "global", "g1.zsh")); !os.IsNotExist(err) {
+		t.Error("g1 file not removed")
+	}
+
+	res, err = m.Remove("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IndexLines != 1 {
+		t.Errorf("expected 1 index line removed for root, got %d", res.IndexLines)
+	}
+
+	idx, _ = os.ReadFile(indexFile)
+	if strings.Contains(string(idx), "g1.zsh") || strings.Contains(string(idx), "$func_path/root.zsh") {
+		t.Errorf("index still references removed files:\n%s", idx)
+	}
+	for _, keep := range []string{"global/g2.zsh", "shared/root.zsh", "func_path="} {
+		if !strings.Contains(string(idx), keep) {
+			t.Errorf("index lost unrelated line %q:\n%s", keep, idx)
+		}
+	}
+
+	res, err = m.Remove("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.RemovedAliases, ",") != "s1,other" {
+		t.Errorf("expected aliases s1,other removed, got %v", res.RemovedAliases)
+	}
+	aliases, _ := os.ReadFile(aliasFile)
+	if strings.Contains(string(aliases), "s1") || !strings.Contains(string(aliases), "alias keep=") {
+		t.Errorf("unexpected alias file:\n%s", aliases)
+	}
+
+	res, err = m.Remove("l1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IndexLines != 0 || len(res.RemovedAliases) != 0 || res.RemovedFile == "" {
+		t.Errorf("lib removal should only delete the file, got %+v", res)
+	}
+}

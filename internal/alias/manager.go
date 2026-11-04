@@ -693,23 +693,13 @@ func (m *Manager) IndexFile() string {
 // unless the index already references it.
 func (m *Manager) ensureIndexSource(target string) error {
 	indexFile := m.IndexFile()
-	rel, err := filepath.Rel(m.functionsDir, target)
-	if err != nil {
-		rel = target
-	}
-	rel = filepath.ToSlash(rel)
-
 	data, err := os.ReadFile(indexFile)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	content := string(data)
 	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if strings.Contains(trimmed, target) || strings.Contains(trimmed, "/"+rel) {
+		if m.lineSources(line, target) {
 			return nil
 		}
 	}
@@ -745,26 +735,208 @@ func (m *Manager) Get(name string) (domain.Alias, error) {
 	return domain.Alias{}, ErrAliasNotFound
 }
 
-// Delete removes an alias or function.
+// RemoveResult describes what Remove changed.
+type RemoveResult struct {
+	Item           domain.Alias // the removed function or alias
+	RemovedFile    string       // function file deleted (empty for plain aliases)
+	IndexFile      string       // index barrel that was updated (empty if unchanged)
+	IndexLines     int          // number of source lines removed from the index
+	AliasFile      string       // alias file aliases were removed from
+	RemovedAliases []string     // aliases removed from the alias file
+}
+
+// Delete removes an alias or function. See Remove.
 func (m *Manager) Delete(name string) error {
+	_, err := m.Remove(name)
+	return err
+}
+
+// Remove deletes a function file (global, lib, script, or other function file)
+// and updates the barrels: source lines referencing the file are removed from
+// the index, and aliases pointing to it (or named in its "# Alias:" header) are
+// removed from the scripts alias file. Plain aliases are removed from the file
+// that defines them.
+func (m *Manager) Remove(name string) (RemoveResult, error) {
 	existing, err := m.Get(name)
 	if err != nil {
-		return err
+		return RemoveResult{}, err
 	}
+	result := RemoveResult{Item: existing}
 
-	if existing.SourceFile != "" && existing.Type.IsFile() {
-		_ = os.Remove(existing.SourceFile)
-		if existing.AliasName != "" {
-			_ = m.writeAliasToFile(m.filePath, domain.Alias{Name: existing.AliasName}, true)
+	if existing.SourceFile == "" || !existing.Type.IsFile() {
+		targetFile := m.filePath
+		if existing.SourceFile != "" {
+			targetFile = existing.SourceFile
 		}
-		return nil
+		return result, m.writeAliasToFile(targetFile, existing, true)
 	}
 
-	targetFile := m.filePath
-	if existing.SourceFile != "" {
-		targetFile = existing.SourceFile
+	target := existing.SourceFile
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		return result, fmt.Errorf("failed to remove %s: %w", target, err)
 	}
-	return m.writeAliasToFile(targetFile, existing, true)
+	result.RemovedFile = target
+
+	indexFile, removed, err := m.removeIndexSources(target)
+	if err != nil {
+		return result, err
+	}
+	if removed > 0 {
+		result.IndexFile, result.IndexLines = indexFile, removed
+	}
+
+	aliases, err := m.removeAliasesFor(target, existing.AliasName)
+	if err != nil {
+		return result, err
+	}
+	if len(aliases) > 0 {
+		result.AliasFile, result.RemovedAliases = m.filePath, aliases
+	}
+	return result, nil
+}
+
+// removeIndexSources removes lines from the index barrel that source target.
+func (m *Manager) removeIndexSources(target string) (string, int, error) {
+	indexFile := m.IndexFile()
+	data, err := os.ReadFile(indexFile)
+	if os.IsNotExist(err) {
+		return indexFile, 0, nil
+	}
+	if err != nil {
+		return indexFile, 0, err
+	}
+
+	lines := strings.Split(string(data), "\n")
+	kept := lines[:0]
+	removed := 0
+	for _, line := range lines {
+		if m.lineSources(line, target) {
+			removed++
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if removed == 0 {
+		return indexFile, 0, nil
+	}
+	return indexFile, removed, os.WriteFile(indexFile, []byte(strings.Join(kept, "\n")), 0o644)
+}
+
+// removeAliasesFor removes aliases from the alias file whose value points to
+// target, plus the alias named aliasName (if any).
+func (m *Manager) removeAliasesFor(target, aliasName string) ([]string, error) {
+	data, err := os.ReadFile(m.filePath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	aliases, err := m.parseShellScript(string(data))
+	if err != nil {
+		return nil, err
+	}
+
+	var removed []string
+	for _, a := range aliases {
+		if (aliasName != "" && a.Name == aliasName) || m.valueReferences(a.Value, target) {
+			if err := m.writeAliasToFile(m.filePath, domain.Alias{Name: a.Name}, true); err != nil {
+				return removed, err
+			}
+			removed = append(removed, a.Name)
+		}
+	}
+	return removed, nil
+}
+
+// lineSources reports whether a shell line sources target via `source <path>`
+// or `. <path>`. Comments are ignored.
+func (m *Manager) lineSources(line, target string) bool {
+	if i := strings.Index(line, " #"); i >= 0 {
+		line = line[:i]
+	}
+	fields := strings.Fields(line)
+	for i := 0; i < len(fields)-1; i++ {
+		if strings.HasPrefix(fields[i], "#") {
+			return false
+		}
+		if fields[i] == "source" || fields[i] == "." {
+			if m.samePath(m.resolveShellPath(fields[i+1]), target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveShellPath resolves a path as written in a shell file. Quotes are
+// stripped, ~ and $HOME expand to the home dir, and any other variable (e.g.
+// $func_path in an index barrel) is assumed to point at the functions dir
+// unless it is set in the environment. Relative paths are resolved against
+// the functions dir.
+func (m *Manager) resolveShellPath(value string) string {
+	value = strings.Trim(value, `"'`)
+	if value == "" {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	if value == "~" || strings.HasPrefix(value, "~/") {
+		value = home + strings.TrimPrefix(value, "~")
+	}
+	value = os.Expand(value, func(key string) string {
+		if key == "HOME" {
+			return home
+		}
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		return m.functionsDir
+	})
+	if !filepath.IsAbs(value) {
+		value = filepath.Join(m.functionsDir, value)
+	}
+	return filepath.Clean(value)
+}
+
+// samePath reports whether a and b refer to the same file, following symlinks.
+func (m *Manager) samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b {
+		return true
+	}
+	ra, errA := realPath(a)
+	rb, errB := realPath(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// realPath resolves symlinks in path. The file itself may not exist (e.g. it
+// was just removed), so only its directory is resolved in that case.
+func realPath(path string) (string, error) {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r, nil
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(path)), nil
+}
+
+// valueReferences reports whether an alias value runs target, either as the
+// whole value or as one of its words (e.g. `zsh ~/.functions/scripts/x.zsh`).
+func (m *Manager) valueReferences(value, target string) bool {
+	if m.samePath(m.resolveShellPath(strings.TrimSpace(value)), target) {
+		return true
+	}
+	for _, field := range strings.Fields(value) {
+		if strings.ContainsAny(field, "/~$") && m.samePath(m.resolveShellPath(field), target) {
+			return true
+		}
+	}
+	return false
 }
 
 // RunScript executes a script by name with given arguments.

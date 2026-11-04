@@ -23,6 +23,8 @@ func SetupTestEnv(t *testing.T) *TestEnv {
 	t.Helper()
 
 	tempDir := t.TempDir()
+	// Isolate from the user's config dir (e.g. ejected templates).
+	WithTempXDG(t)
 	configDir := filepath.Join(tempDir, ".config")
 	bookmarkDir := filepath.Join(tempDir, ".bookmarks")
 

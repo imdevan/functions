@@ -35,7 +35,10 @@ func newEditCmd() *cobra.Command {
 }
 
 func runEditCommand(cmd *cobra.Command, args []string, opts *editOptions, cfg domain.Config) error {
-	aliasManager := newFunctionManager(cfg)
+	aliasManager, err := newFunctionManager(cfg)
+	if err != nil {
+		return err
+	}
 
 	// If no function/alias name provided, open the main aliases file or functions directory
 	if len(args) == 0 {

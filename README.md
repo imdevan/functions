@@ -17,7 +17,7 @@ fm                                  # Open interactive function browser (TUI)
 fm add [name] [-g|-l|-s]            # Create a script (default), global, or lib function from a template
 fm edit [name]                      # Edit a function or script directly in your editor
 fm open [name]                      # Open a function, script, or alias file in your editor
-fm delete <name>                    # Delete a function or script
+fm remove <name> [-f]               # Remove a function, script, or alias and update the barrels (aliases: rm, delete)
 fm search [query]                   # Search functions and aliases by name/description
 fm run <script_name> [args...]      # Search for script name and execute it with arguments
 fm config                           # View or edit configuration file in your editor
@@ -45,7 +45,20 @@ fm add                     # no name (or -i / default_interactive): inline form 
 | `-e, --editor` / `-n, --no-editor` | Force / skip opening the new file (default: `open_in_editor`) |
 | `-f, --force` | Overwrite an existing file |
 
-Only one of `-s`, `-g`, `-l` may be passed. Each type is created from its own built-in template (`cmd/funcs/templates/{script,global,lib}.tmpl`). The file extension follows `shell` (`.zsh` for zsh, `.sh` for bash/sh). The global index uses an existing `index.*` file if there is one.
+Only one of `-s`, `-g`, `-l` may be passed. Each type is created from its own template: your copy in `~/.config/funcs/templates` if there is one (see below), otherwise the built-in one. The file extension follows `shell` (`.zsh` for zsh, `.sh` for bash/sh). The global index uses an existing `index.*` file if there is one.
+
+### Removing functions
+
+```bash
+fm remove deploy     # confirm, then remove (skip the prompt with -f or confirm_delete = false)
+fm rm greet -f
+```
+
+Removing a function deletes its file and cleans up the barrels:
+- source lines that point to the file are removed from the index (`index.*`). Paths written as `$HOME/...`, `~/...`, or `$func_path/...` all match.
+- aliases that point to the file, or are named in its `# Alias:` header, are removed from `scripts/aliases.*`.
+
+Plain aliases are removed from the file that defines them.
 
 ### Ejecting templates
 
@@ -55,7 +68,9 @@ fm eject-templates script lib    # only the given types
 fm eject-templates --force       # overwrite previously ejected templates
 ```
 
-Templates are written to `$XDG_CONFIG_HOME/funcs/templates` (default `~/.config/funcs/templates`). Existing files are skipped unless `--force` is passed. Templates use Go `text/template` with these fields: `.Name`, `.UpperName`, `.Description`, `.AliasName`, `.Type`, `.Shell`, `.Shebang`, `.FileName`, `.FilePath`, `.SourcePath`.
+Templates are written to `$XDG_CONFIG_HOME/funcs/templates` (default `~/.config/funcs/templates`). Existing files are skipped unless `--force` is passed.
+
+`fm add` uses `~/.config/funcs/templates/<type>.tmpl` (`script.tmpl`, `global.tmpl`, `lib.tmpl`) when the file exists, and the built-in template otherwise. You can eject everything or create only the files you want to customize. A template with a syntax error makes `add` fail with an error that names the file. Templates use Go `text/template` with these fields: `.Name`, `.UpperName`, `.Description`, `.AliasName`, `.Type`, `.Shell`, `.Shebang`, `.FileName`, `.FilePath`, `.SourcePath`.
 
 ## Architecture & Storage Layout
 

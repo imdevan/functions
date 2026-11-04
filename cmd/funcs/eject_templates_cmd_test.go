@@ -21,7 +21,7 @@ func TestEjectTemplates_WritesAll(t *testing.T) {
 	}
 
 	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "funcs", "templates")
-	for t2, want := range functionTemplates() {
+	for t2, want := range builtinTemplates() {
 		got, err := os.ReadFile(filepath.Join(dir, templateFileName(t2)))
 		if err != nil {
 			t.Fatalf("%s template not ejected: %v", t2, err)
@@ -68,7 +68,7 @@ func TestEjectTemplates_SkipsExistingUnlessForced(t *testing.T) {
 	if err := runEjectTemplates(cmd, []string{"script"}, &ejectTemplatesOptions{force: true}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(custom); string(data) != functionTemplates()[domain.TypeScript] {
+	if data, _ := os.ReadFile(custom); string(data) != builtinTemplates()[domain.TypeScript] {
 		t.Errorf("--force did not overwrite template")
 	}
 }

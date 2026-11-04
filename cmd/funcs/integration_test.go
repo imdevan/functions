@@ -163,7 +163,10 @@ func TestIntegration_AddScriptWithEditor(t *testing.T) {
 	}
 
 	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
-	mgr := newFunctionManager(cfg)
+	mgr, err := newFunctionManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	created, err := mgr.Get("testscript")
 	if err != nil {

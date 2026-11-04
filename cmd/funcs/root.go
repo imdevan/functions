@@ -92,7 +92,7 @@ func newRootCmd() *cobra.Command {
 	flags.Set(cmd, &opts.showVersion, "version", "v", "print version information")
 
 	cmd.AddCommand(newAddCmd())
-	cmd.AddCommand(newDeleteCmd())
+	cmd.AddCommand(newRemoveCmd())
 	cmd.AddCommand(newEditCmd())
 	cmd.AddCommand(newOpenCmd())
 	cmd.AddCommand(newSearchCmd())

@@ -112,3 +112,40 @@ func TestAddCmd_DefaultFuncTypeConfig(t *testing.T) {
 		t.Errorf("expected lib created from default_func_type: %v", err)
 	}
 }
+
+func TestRemoveCmd_RemovesScriptAndAlias(t *testing.T) {
+	env := testutil.SetupTestEnv(t)
+	if err := runAddCmd(t, env.ConfigPath, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAddCmd(t, env.ConfigPath, "gg", "-g"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"gone", "gg"} {
+		cmd := newRootCmd()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"rm", name, "-f", "-c", env.ConfigPath})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "Removed!") {
+			t.Errorf("unexpected output:\n%s", out.String())
+		}
+	}
+
+	fnDir := filepath.Join(env.TempDir, ".functions")
+	if _, err := os.Stat(filepath.Join(fnDir, "scripts", "gone.sh")); !os.IsNotExist(err) {
+		t.Error("script file not removed")
+	}
+	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
+	aliases, _ := os.ReadFile(cfg.ResolvedAliasFile())
+	if strings.Contains(string(aliases), "gone") {
+		t.Errorf("alias not removed:\n%s", aliases)
+	}
+	index, _ := os.ReadFile(filepath.Join(fnDir, "index.sh"))
+	if strings.Contains(string(index), "gg.sh") {
+		t.Errorf("index source line not removed:\n%s", index)
+	}
+}

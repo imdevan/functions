@@ -90,9 +90,12 @@ eject-templates
 
 
 ## Feature 3: Add template files similar to config
-use template files for adding a function, lib, or script. 
-
-allow user to make and edit their own templates in ~/.config/funcs/templates
+- [x] 3.1 use template files for adding a function, lib, or script. (embedded built-ins, see 2.4)
+- [x] 3.2 allow user to make and edit their own templates in ~/.config/funcs/templates
+  - [x] 3.2.1 `add` uses `<type>.tmpl` from the templates dir when present, built-in otherwise (per type)
+  - [x] 3.2.2 user templates are validated on load; errors name the template path
+  - [x] 3.2.3 `eject-templates` always copies the built-ins
+  - [x] 3.2.4 tests isolated from the real config dir (temp XDG_CONFIG_HOME)
 
 
 
@@ -107,7 +110,15 @@ so that the user may edit them.
  
 ## Feature 5: remove
 
-remove lgs, update barrel 
+- [x] 5.1 remove lgs
+  - [x] 5.1.1 `funcs remove <name>` (aliases `rm`, `delete`) deletes the global, lib, script, or other function file; plain aliases still removed from their file
+  - [x] 5.1.2 confirmation shows type and path; skip with `-f` or `confirm_delete = false`
+  - [x] 5.1.3 success message lists the deleted file and barrel changes
+- [x] 5.2 update barrel
+  - [x] 5.2.1 remove index source lines for the file (resolves `$HOME`, `~`, `$func_path`-style vars, relative paths, symlinked functions dir)
+  - [x] 5.2.2 remove aliases in scripts/aliases that point to the file or are named in its `# Alias:` header
+  - [x] 5.2.3 interactive list delete uses the same barrel cleanup
+  - [x] 5.2.4 `add` index dedupe uses the same source-line matching
 
 
 ## Feature 7: sync

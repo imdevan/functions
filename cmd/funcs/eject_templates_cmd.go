@@ -71,7 +71,7 @@ func runEjectTemplates(cmd *cobra.Command, args []string, opts *ejectTemplatesOp
 		return fmt.Errorf("failed to create templates dir: %w", err)
 	}
 
-	templates := functionTemplates()
+	templates := builtinTemplates()
 	var written []string
 	for _, t := range types {
 		path := filepath.Join(dir, templateFileName(t))

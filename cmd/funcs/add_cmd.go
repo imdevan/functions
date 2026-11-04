@@ -77,8 +77,12 @@ func newAddCmd() *cobra.Command {
 }
 
 // newFunctionManager returns a manager rooted at the configured functions dir
-// with the built-in function templates loaded.
-func newFunctionManager(cfg domain.Config) *alias.Manager {
+// with the function templates loaded (user templates override built-ins).
+func newFunctionManager(cfg domain.Config) (*alias.Manager, error) {
+	templates, err := functionTemplates()
+	if err != nil {
+		return nil, err
+	}
 	return alias.NewManagerWithDir(
 		cfg.ResolvedFunctionsDir(),
 		cfg.ResolvedAliasFile(),
@@ -86,7 +90,7 @@ func newFunctionManager(cfg domain.Config) *alias.Manager {
 		cfg.FunctionAlias,
 		cfg.InteractiveAlias,
 		cfg.IndexFolders,
-	).WithTemplates(functionTemplates())
+	).WithTemplates(templates), nil
 }
 
 func (o *addOptions) flagType() (domain.FunctionType, bool) {
@@ -108,7 +112,10 @@ func runAdd(cmd *cobra.Command, args []string, opts *addOptions) error {
 	}
 	cfg := config.Load(cwd, opts.configPath)
 	theme := ui.ThemeFromConfig(cfg)
-	manager := newFunctionManager(cfg)
+	manager, err := newFunctionManager(cfg)
+	if err != nil {
+		return err
+	}
 
 	fnType, ok := opts.flagType()
 	if !ok {
