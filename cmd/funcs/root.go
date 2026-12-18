@@ -257,10 +257,11 @@ func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *al
 	theme := ui.ThemeFromConfig(cfg)
 	model := aliasListModel{
 		browser: ui.NewBrowser(aliases, theme, ui.BrowserOptions{
-			Spacing:    cfg.ListSpacing,
-			Fullscreen: cfg.Fullscreen,
-			SelectHelp: "print",
-			ActionKeys: []key.Binding{listKeys.Add, listKeys.Edit, listKeys.Delete, listKeys.ForceDelete},
+			Spacing:     cfg.ListSpacing,
+			Fullscreen:  cfg.Fullscreen,
+			SelectHelp:  "print",
+			Definitions: aliasManager.Definitions,
+			ActionKeys:  []key.Binding{listKeys.Add, listKeys.Edit, listKeys.Delete, listKeys.ForceDelete},
 		}),
 		theme:   theme,
 		manager: aliasManager,
@@ -372,15 +373,19 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	case "ctrl+c":
 		return m.quit("")
 	case "enter":
-		item := m.browser.Selected()
-		if item == nil {
+		item, ok := m.browser.SelectedItem()
+		if !ok {
 			return m, nil, true
 		}
 		if !m.browser.Split() && !m.browser.PreviewMode() {
 			m.browser.OpenPreview()
 			return m, nil, true
 		}
-		return m.quit(item.Value)
+		// A function inside a file is printed by name so it can be run.
+		if item.Def != nil {
+			return m.quit(item.Def.Name)
+		}
+		return m.quit(item.Alias.Value)
 	}
 	if !m.browser.ListFocused() {
 		return m, nil, false
@@ -418,30 +423,28 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.editMode = true
 		m.editingAlias = item.Name
 		return m, formModel.Init(), true
-	case "d":
-		item := m.browser.Selected()
-		if item == nil {
+	case "d", "D":
+		item, ok := m.browser.SelectedItem()
+		if !ok {
 			return m, nil, true
 		}
-		if !m.config.ConfirmDelete {
-			m.deleteItem(item.Name)
+		// Deleting a function inside a file removes the whole file, so it
+		// is always confirmed, even with D or confirm_delete = false.
+		inFile := item.Def != nil
+		if !inFile && (msg.String() == "D" || !m.config.ConfirmDelete) {
+			m.deleteItem(item.Alias.Name)
 			return m, nil, true
+		}
+		prompt := fmt.Sprintf("Delete %s '%s'?", ui.TypeLabel(item.Alias.Type), item.Alias.Name)
+		if inFile {
+			prompt = fmt.Sprintf("'%s' is defined in %s. Delete the whole file?", item.Def.Name, item.FileName())
 		}
 		m.pendingAction = "Delete"
-		m.pendingItem = *item
-		confirmModel := ui.NewConfirmationModel(
-			"Delete",
-			fmt.Sprintf("Delete %s '%s'?", ui.TypeLabel(item.Type), item.Name),
-			m.theme,
-		).WithTitleColor(m.theme.Error)
+		m.pendingItem = item.Alias
+		confirmModel := ui.NewConfirmationModel("Delete", prompt, m.theme).WithTitleColor(m.theme.Error)
 		m.confirmModel = &confirmModel
 		m.confirmMode = true
 		return m, confirmModel.Init(), true
-	case "D":
-		if item := m.browser.Selected(); item != nil {
-			m.deleteItem(item.Name)
-		}
-		return m, nil, true
 	}
 	return m, nil, false
 }

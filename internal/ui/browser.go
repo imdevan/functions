@@ -27,6 +27,9 @@ type BrowserOptions struct {
 	ActionKeys []key.Binding
 	// SelectHelp is the help text for enter (default "select").
 	SelectHelp string
+	// Definitions lists the functions defined in a function file; each is
+	// shown as its own item. Nil shows one item per file.
+	Definitions func(domain.Alias) []domain.Definition
 }
 
 // browserFocus is where keystrokes go.
@@ -89,7 +92,8 @@ func newBrowserKeys(selectHelp string) browserKeys {
 // ListFocused before treating a key as an action, since keys typed in the
 // search belong to it.
 type Browser struct {
-	items      []domain.Alias
+	items      []AliasItem
+	define     func(domain.Alias) []domain.Definition
 	search     textinput.Model
 	list       list.Model
 	preview    Preview
@@ -113,8 +117,10 @@ type Browser struct {
 
 // NewBrowser creates a browser over items.
 func NewBrowser(items []domain.Alias, theme Theme, opts BrowserOptions) Browser {
+	expanded := expandItems(items, opts.Definitions)
 	b := Browser{
-		items:      items,
+		items:      expanded,
+		define:     opts.Definitions,
 		preview:    NewPreview(theme),
 		help:       help.New(),
 		keys:       newBrowserKeys(opts.SelectHelp),
@@ -122,7 +128,7 @@ func NewBrowser(items []domain.Alias, theme Theme, opts BrowserOptions) Browser 
 		theme:      theme,
 		responsive: NewResponsiveManager(80),
 		layout:     NewSplitLayout(theme),
-		types:      presentTypes(items),
+		types:      presentTypes(expanded),
 		maxHeight:  opts.MaxHeight,
 		fullscreen: opts.Fullscreen,
 	}
@@ -139,7 +145,7 @@ func NewBrowser(items []domain.Alias, theme Theme, opts BrowserOptions) Browser 
 
 	// The search input above replaces the list's own title, filter prompt,
 	// and status bar; the list only shows matching items.
-	b.list = NewListModel(aliasItems(items, ""), newAliasDelegate(theme, opts.Spacing), 0, 0, theme)
+	b.list = NewListModel(aliasItems(expanded, ""), newAliasDelegate(theme, opts.Spacing), 0, 0, theme)
 	b.list.SetShowHelp(false)
 	b.list.SetShowTitle(false)
 	b.list.SetShowFilter(false)
@@ -184,13 +190,20 @@ func (b *Browser) OpenPreview() {
 // SetStatus sets the line shown above the key help.
 func (b *Browser) SetStatus(s string) { b.status = s }
 
-// Selected returns the highlighted item, or nil.
+// Selected returns the highlighted item's alias or function file (for a
+// function inside a file, the file's entry), or nil.
 func (b Browser) Selected() *domain.Alias {
 	if item, ok := b.list.SelectedItem().(AliasItem); ok {
 		a := item.Alias
 		return &a
 	}
 	return nil
+}
+
+// SelectedItem returns the highlighted list item.
+func (b Browser) SelectedItem() (AliasItem, bool) {
+	item, ok := b.list.SelectedItem().(AliasItem)
+	return item, ok
 }
 
 // Count is the number of items shown and the total for the active type.
@@ -202,22 +215,22 @@ func (b Browser) Count() (visible, total int) {
 // exists) the selected name. Cached file contents are dropped.
 func (b *Browser) SetItems(items []domain.Alias) {
 	var selected string
-	if a := b.Selected(); a != nil {
-		selected = a.Name
+	if item, ok := b.SelectedItem(); ok {
+		selected = item.Title()
 	}
 	active := b.types[b.typeIndex]
-	b.items = items
-	b.types = presentTypes(items)
+	b.items = expandItems(items, b.define)
+	b.types = presentTypes(b.items)
 	b.typeIndex = 0
 	for i, t := range b.types {
 		if t == active {
 			b.typeIndex = i
 		}
 	}
-	b.list.SetItems(aliasItems(items, b.types[b.typeIndex]))
+	b.list.SetItems(aliasItems(b.items, b.types[b.typeIndex]))
 	b.applySearch()
 	for i, it := range b.list.VisibleItems() {
-		if ai, ok := it.(AliasItem); ok && ai.Alias.Name == selected {
+		if ai, ok := it.(AliasItem); ok && ai.Title() == selected {
 			b.list.Select(i)
 			break
 		}
@@ -275,7 +288,12 @@ func (b *Browser) applySearch() {
 // syncPreview points the preview at the selected item and passes it the
 // current search to highlight.
 func (b *Browser) syncPreview() {
-	b.preview.SetItem(b.Selected())
+	if item, ok := b.SelectedItem(); ok {
+		target := item.PreviewTarget()
+		b.preview.SetItem(&target)
+	} else {
+		b.preview.SetItem(nil)
+	}
 	b.preview.SetQuery(b.search.Value())
 }
 

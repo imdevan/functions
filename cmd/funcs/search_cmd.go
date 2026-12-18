@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -30,28 +31,18 @@ func newSearchCmd() *cobra.Command {
 			cwd, _ := os.Getwd()
 			cfg := config.Load(cwd, opts.configPath)
 
-			aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+			aliasManager := alias.NewManagerWithDir(cfg.ResolvedFunctionsDir(), cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
 
 			if opts.interactive || len(args) == 0 {
 				return runInteractive(cmd, &rootOptions{configPath: opts.configPath}, cfg)
 			}
 
-			query := strings.ToLower(args[0])
 			aliases, err := aliasManager.Load()
 			if err != nil {
 				return err
 			}
 
-			var matches []domain.Alias
-			for _, item := range aliases {
-				if strings.Contains(strings.ToLower(item.Name), query) ||
-					strings.Contains(strings.ToLower(item.Description), query) ||
-					strings.Contains(strings.ToLower(item.Value), query) ||
-					strings.Contains(strings.ToLower(string(item.Type)), query) {
-					matches = append(matches, item)
-				}
-			}
-
+			matches := searchResults(aliases, aliasManager.Definitions, args[0])
 			if len(matches) == 0 {
 				cmd.Printf("No functions or aliases matching '%s' found\n", args[0])
 				return nil
@@ -62,18 +53,16 @@ func newSearchCmd() *cobra.Command {
 			nameStyle := lipgloss.NewStyle().Foreground(theme.Headings).Bold(true)
 			descStyle := lipgloss.NewStyle().Foreground(theme.Muted)
 
-			for _, item := range matches {
-				fnType := string(item.Type)
-				if fnType == "" {
-					fnType = "alias"
+			for _, r := range matches {
+				line := fmt.Sprintf("%-10s %s", tagStyle.Render("["+r.Type+"]"), nameStyle.Render(r.Name))
+				if len(r.Aliases) > 0 {
+					line += " " + descStyle.Render("(alias "+strings.Join(r.Aliases, ", ")+")")
 				}
-				typeTag := tagStyle.Render(fmt.Sprintf("[%s]", fnType))
-				line := fmt.Sprintf("%-10s %s", typeTag, nameStyle.Render(item.Name))
-				if item.Description != "" {
-					line += " " + descStyle.Render("# "+item.Description)
+				if r.Description != "" {
+					line += " " + descStyle.Render("# "+r.Description)
 				}
-				if item.SourceFile != "" {
-					line += " " + descStyle.Render("("+item.SourceFile+")")
+				if r.Location != "" {
+					line += " " + descStyle.Render("("+r.Location+")")
 				}
 				cmd.Println(line)
 			}
@@ -86,4 +75,63 @@ func newSearchCmd() *cobra.Command {
 	flags.Set(cmd, &opts.interactive, "interactive", "i", "launch interactive TUI search")
 
 	return cmd
+}
+
+// searchResult is one line of `search` output.
+type searchResult struct {
+	Type        string
+	Name        string
+	Aliases     []string
+	Description string
+	Location    string // file, or file:line for a function inside a file
+}
+
+// searchResults matches query (case-insensitive substring) against every
+// alias, script, and function. Files that define functions are searched per
+// function: by its name, aliases, description, and the file's name, so a
+// file name returns all of the functions in it.
+func searchResults(items []domain.Alias, define func(domain.Alias) []domain.Definition, query string) []searchResult {
+	query = strings.ToLower(query)
+	matches := func(fields ...string) bool {
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), query) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var results []searchResult
+	for _, item := range items {
+		fnType := string(item.Type)
+		if fnType == "" {
+			fnType = "alias"
+		}
+		var defs []domain.Definition
+		if define != nil {
+			defs = define(item)
+		}
+		if len(defs) == 0 {
+			if matches(item.Name, item.Description, item.Value, fnType) {
+				results = append(results, searchResult{
+					Type: fnType, Name: item.Name, Description: item.Description, Location: item.SourceFile,
+				})
+			}
+			continue
+		}
+		fileName := filepath.Base(item.SourceFile)
+		for _, def := range defs {
+			if !matches(append([]string{def.Name, def.Description, fileName, fnType}, def.Aliases...)...) {
+				continue
+			}
+			results = append(results, searchResult{
+				Type:        fnType,
+				Name:        def.Name,
+				Aliases:     def.Aliases,
+				Description: def.Description,
+				Location:    fmt.Sprintf("%s:%d", item.SourceFile, def.Line),
+			})
+		}
+	}
+	return results
 }

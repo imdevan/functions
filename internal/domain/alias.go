@@ -61,4 +61,17 @@ type Alias struct {
 	// Line is the 1-indexed line of the definition in SourceFile (0 when
 	// the whole file is the definition).
 	Line int `toml:"-"`
+	// EndLine is the last line of the definition (0 or Line for one line).
+	EndLine int `toml:"-"`
+}
+
+// Definition is a shell function defined inside a function file.
+type Definition struct {
+	Name string
+	// Line and EndLine are the 1-indexed span of the definition.
+	Line, EndLine int
+	// Description comes from the comment block above the definition.
+	Description string
+	// Aliases are the names of aliases in the same file that call it.
+	Aliases []string
 }

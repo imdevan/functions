@@ -131,7 +131,7 @@ func (p Preview) header() string {
 	a := p.item
 	name := lipgloss.NewStyle().Foreground(p.theme.Headings).Bold(true).Render(a.Name)
 	title := name + "  " + BadgeStyle(p.theme, a.Type).Render(TypeLabel(a.Type))
-	if a.AliasName != "" {
+	if a.AliasName != "" && a.Type != domain.TypeAlias {
 		title += lipgloss.NewStyle().Foreground(p.theme.Muted).Render("  alias " + a.AliasName)
 	}
 	location := utils.DisplayPath(a.SourceFile)
@@ -168,7 +168,7 @@ func (p *Preview) render() {
 		return
 	}
 	if a.Line > 0 && a.Line <= len(lines) {
-		p.HighlightStart, p.HighlightEnd = a.Line, a.Line
+		p.HighlightStart, p.HighlightEnd = a.Line, min(max(a.EndLine, a.Line), len(lines))
 	}
 	p.viewport.SetContent(p.renderLines(lines))
 	p.viewport.SetXOffset(0)

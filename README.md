@@ -20,7 +20,7 @@ fm add [name] [-g|-l|-s]            # Create a script (default), global, or lib 
 fm edit [name]                      # Edit a function or script directly in your editor
 fm open [name]                      # Open a function, script, or alias file in your editor
 fm remove <name> [-f]               # Remove a function, script, or alias and update the barrels (aliases: rm, delete)
-fm search [query]                   # Search functions and aliases by name/description
+fm search [query]                   # Search functions and aliases by name, file name, alias, or description
 fm run <script_name> [args...]      # Search for script name and execute it with arguments
 fm config                           # View or edit configuration file in your editor
 fm config init                      # Generate default configuration file

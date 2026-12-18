@@ -2,6 +2,7 @@ package ui
 
 import (
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -11,22 +12,47 @@ import (
 	"github.com/funcs/internal/utils"
 )
 
-// AliasItem adapts a domain.Alias (function, script, or alias) to a bubbles
-// list item.
+// AliasItem adapts a domain.Alias (function file, script, or alias) to a
+// bubbles list item. Def is set when the item is one function defined
+// inside a function file; Alias is then that file's entry.
 type AliasItem struct {
 	Alias domain.Alias
+	Def   *domain.Definition
 }
 
 // Title is the function or alias name.
-func (i AliasItem) Title() string { return i.Alias.Name }
+func (i AliasItem) Title() string {
+	if i.Def != nil {
+		return i.Def.Name
+	}
+	return i.Alias.Name
+}
 
 // Description is the type followed by the most useful detail available.
 func (i AliasItem) Description() string {
 	return TypeLabel(i.Alias.Type) + " " + i.Detail()
 }
 
+// FileName is the base name of the defining file.
+func (i AliasItem) FileName() string {
+	if i.Alias.SourceFile == "" {
+		return ""
+	}
+	return filepath.Base(i.Alias.SourceFile)
+}
+
 // Detail is the text shown after the type badge.
 func (i AliasItem) Detail() string {
+	if i.Def != nil {
+		parts := []string{i.FileName()}
+		if len(i.Def.Aliases) > 0 {
+			parts = append(parts, "alias "+strings.Join(i.Def.Aliases, ", "))
+		}
+		if i.Def.Description != "" {
+			parts = append(parts, firstLine(i.Def.Description))
+		}
+		return strings.Join(parts, " · ")
+	}
 	detail := i.Alias.Description
 	if detail == "" && i.Alias.Type == domain.TypeAlias {
 		detail = i.Alias.Value
@@ -38,9 +64,49 @@ func (i AliasItem) Detail() string {
 }
 
 // FilterValue starts with the name, so match positions inside the name line
-// up with the rendered title; description and value are searched too.
+// up with the rendered title; the file name, aliases, description, and
+// value are searched too.
 func (i AliasItem) FilterValue() string {
-	return i.Alias.Name + " " + i.Alias.Description + " " + i.Alias.Value
+	parts := []string{i.Title(), i.FileName()}
+	if i.Def != nil {
+		parts = append(parts, strings.Join(i.Def.Aliases, " "), i.Def.Description)
+	} else {
+		parts = append(parts, i.Alias.AliasName, i.Alias.Description, i.Alias.Value)
+	}
+	return strings.Join(parts, " ")
+}
+
+// PreviewTarget is what the preview shows: the alias itself, or for a
+// function inside a file, the file entry pointed at the function's lines.
+func (i AliasItem) PreviewTarget() domain.Alias {
+	a := i.Alias
+	if i.Def != nil {
+		a.Name = i.Def.Name
+		a.Description = i.Def.Description
+		a.AliasName = strings.Join(i.Def.Aliases, ", ")
+		a.Line, a.EndLine = i.Def.Line, i.Def.EndLine
+	}
+	return a
+}
+
+// expandItems turns each alias into list items: one per function defined in
+// it when define finds any, otherwise one for the alias itself.
+func expandItems(items []domain.Alias, define func(domain.Alias) []domain.Definition) []AliasItem {
+	out := make([]AliasItem, 0, len(items))
+	for _, a := range items {
+		var defs []domain.Definition
+		if define != nil {
+			defs = define(a)
+		}
+		if len(defs) == 0 {
+			out = append(out, AliasItem{Alias: a})
+			continue
+		}
+		for j := range defs {
+			out = append(out, AliasItem{Alias: a, Def: &defs[j]})
+		}
+	}
+	return out
 }
 
 func firstLine(s string) string {
@@ -93,10 +159,10 @@ func normalizeType(t domain.FunctionType) domain.FunctionType {
 
 // presentTypes returns "" (all) followed by each type that occurs in items,
 // in display order.
-func presentTypes(items []domain.Alias) []domain.FunctionType {
+func presentTypes(items []AliasItem) []domain.FunctionType {
 	seen := map[domain.FunctionType]bool{}
-	for _, a := range items {
-		seen[normalizeType(a.Type)] = true
+	for _, it := range items {
+		seen[normalizeType(it.Alias.Type)] = true
 	}
 	types := []domain.FunctionType{""}
 	for _, t := range typeOrder {
@@ -108,11 +174,11 @@ func presentTypes(items []domain.Alias) []domain.FunctionType {
 }
 
 // aliasItems converts items of the given type ("" for all) into list items.
-func aliasItems(items []domain.Alias, filter domain.FunctionType) []list.Item {
+func aliasItems(items []AliasItem, filter domain.FunctionType) []list.Item {
 	out := make([]list.Item, 0, len(items))
-	for _, a := range items {
-		if filter == "" || normalizeType(a.Type) == filter {
-			out = append(out, AliasItem{Alias: a})
+	for _, it := range items {
+		if filter == "" || normalizeType(it.Alias.Type) == filter {
+			out = append(out, it)
 		}
 	}
 	return out
