@@ -28,6 +28,11 @@ type Config struct {
 	PlainText            bool   `toml:"plain_text"`
 	ConfirmDelete        bool   `toml:"confirm_delete"`
 	ListSpacing          string `toml:"list_spacing"`
+	// Highlight is the background for name/search matches in the preview.
+	Highlight string `toml:"highlight"`
+	// Fullscreen renders the interactive browser on the alternate screen
+	// instead of inline below the prompt.
+	Fullscreen bool `toml:"fullscreen"`
 
 	// Add command settings
 	DefaultInteractive bool   `toml:"default_interactive"`
@@ -76,6 +81,7 @@ func DefaultConfig() Config {
 		PlainText:              false,
 		ConfirmDelete:          true,
 		ListSpacing:            "space",
+		Highlight:              "03",
 		DefaultInteractive:     false,
 		DefaultFuncType:        "script",
 		OpenInEditor:           true,

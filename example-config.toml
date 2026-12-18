@@ -40,6 +40,7 @@ default_sort_by = "newest"  # Options: newest, oldest, a-z, z-a
 
 # UI
 list_spacing = "space" # Options: compact, tight, space
+fullscreen = false     # Render the interactive browser on the alternate screen instead of inline
 
 # Colors
 headings = "15"
@@ -52,4 +53,5 @@ tags = "13"
 flags = "12"
 muted = "08"
 border = "08"
+highlight = "03"  # Background for name/search matches in the code preview
 error = "01"

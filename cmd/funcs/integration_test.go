@@ -11,50 +11,6 @@ import (
 	"github.com/funcs/internal/testutil"
 )
 
-func TestIntegration_AliasCurrentDirectory(t *testing.T) {
-	env := testutil.SetupTestEnv(t)
-
-	// Create test directory
-	testDir := filepath.Join(env.TempDir, "my-cool-project")
-	if err := os.MkdirAll(testDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Change current working directory to testDir so the default alias creation uses it
-	origDir, err := os.Getwd()
-	if err == nil {
-		defer os.Chdir(origDir)
-		os.Chdir(testDir)
-	}
-
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"-c", env.ConfigPath, "mcp"})
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("failed to create alias: %v", err)
-	}
-
-	cfg := testutil.LoadTestConfig(t, env.ConfigPath)
-	mgr := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
-
-	aliases, err := mgr.Load()
-	if err != nil {
-		t.Fatalf("failed to load aliases: %v", err)
-	}
-
-	if len(aliases) != 1 {
-		t.Fatalf("expected 1 alias, got %d", len(aliases))
-	}
-
-	al := aliases[0]
-	if al.Name != "mcp" {
-		t.Errorf("expected name 'mcp', got %q", al.Name)
-	}
-	if al.Value != "cd "+testDir {
-		t.Errorf("expected value 'cd %s', got %q", testDir, al.Value)
-	}
-}
-
 func TestIntegration_DeleteAlias(t *testing.T) {
 	env := testutil.SetupTestEnv(t)
 

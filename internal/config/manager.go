@@ -103,6 +103,8 @@ type partialConfig struct {
 	PlainText            *bool     `toml:"plain_text"`
 	ConfirmDelete        *bool     `toml:"confirm_delete"`
 	ListSpacing          *string   `toml:"list_spacing"`
+	Highlight            *string   `toml:"highlight"`
+	Fullscreen           *bool     `toml:"fullscreen"`
 	DefaultInteractive   *bool     `toml:"default_interactive"`
 	DefaultFuncType      *string   `toml:"default_func_type"`
 	OpenInEditor         *bool     `toml:"open_in_editor"`
@@ -186,6 +188,12 @@ func applyPartial(config *domain.Config, partial *partialConfig) {
 	}
 	if partial.ListSpacing != nil {
 		config.ListSpacing = *partial.ListSpacing
+	}
+	if partial.Highlight != nil {
+		config.Highlight = *partial.Highlight
+	}
+	if partial.Fullscreen != nil {
+		config.Fullscreen = *partial.Fullscreen
 	}
 	if partial.DefaultInteractive != nil {
 		config.DefaultInteractive = *partial.DefaultInteractive

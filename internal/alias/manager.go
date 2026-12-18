@@ -351,7 +351,9 @@ func (m *Manager) parseFunctionFile(filename string, content string, fnType doma
 func (m *Manager) parseShellScript(content string) ([]domain.Alias, error) {
 	var aliases []domain.Alias
 	scanner := bufio.NewScanner(strings.NewReader(content))
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -364,6 +366,7 @@ func (m *Manager) parseShellScript(content string) ([]domain.Alias, error) {
 				Description: desc,
 				SourceFile:  m.filePath,
 				Type:        domain.TypeAlias,
+				Line:        lineNo,
 			})
 		}
 	}

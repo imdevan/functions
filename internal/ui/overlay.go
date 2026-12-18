@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	overlay "github.com/floatpane/bubble-overlay"
 )
 
@@ -21,7 +22,21 @@ import (
 // Center renders the foreground string centered over the background string,
 // automatically applying faint styling to the background and resetting styles on the foreground.
 func Center(background, foreground string, width, height int) string {
-	return overlay.Center(faintify(background), resetEachLine(foreground), width, height)
+	return overlay.Center(faintify(background), resetEachLine(trimBlankLines(foreground)), width, height)
+}
+
+// trimBlankLines drops leading and trailing whitespace-only lines (such as a
+// popup's margin) so they don't blank out the background behind them.
+func trimBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	blank := func(l string) bool { return strings.TrimSpace(ansi.Strip(l)) == "" }
+	for len(lines) > 1 && blank(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 1 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // faintify applies faint styling to all content in a string, preserving SGR resets

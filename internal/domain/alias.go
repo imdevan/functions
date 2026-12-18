@@ -58,4 +58,7 @@ type Alias struct {
 	SourceFile  string       `toml:"source_file,omitempty"`
 	Type        FunctionType `toml:"type,omitempty"`
 	AliasName   string       `toml:"alias_name,omitempty"`
+	// Line is the 1-indexed line of the definition in SourceFile (0 when
+	// the whole file is the definition).
+	Line int `toml:"-"`
 }

@@ -7,13 +7,11 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
 	"github.com/funcs/internal/adapters/editor"
-	"github.com/funcs/internal/adapters/icon"
 	"github.com/funcs/internal/adapters/tty"
 	"github.com/funcs/internal/alias"
 	"github.com/funcs/internal/config"
@@ -67,27 +65,29 @@ func newRootCmd() *cobra.Command {
 			cfg := config.Load(cwd, opts.configPath)
 
 			// Interactive mode: if explicit -i flag, or if no args/commands are provided
-			isNoArgsOrCommands := len(args) == 0 && !opts.add && !opts.yes
+			isNoArgsOrCommands := len(args) == 0 && !opts.add
 
 			if opts.interactive || isNoArgsOrCommands {
 				return runInteractive(cmd, opts, cfg)
 			}
 
+			cmd.SilenceUsage = true
+
 			// Interactive add form
 			if opts.add {
-				return runAddForm(cmd, opts, cfg, cwd)
+				return runAdd(cmd, args, &addOptions{configPath: opts.configPath, interactive: true})
 			}
 
-			// Add alias mode
-			return runAddAlias(cmd, args, opts, cfg, cwd)
+			// funcs <name>: open it, or offer to create it
+			return runOpenOrCreate(cmd, args[0], opts, cfg)
 		},
 	}
 
 	flags.SetPersistent(cmd, &opts.configPath, "config", "c", "config file path")
 
 	flags.Set(cmd, &opts.interactive, "interactive", "i", "interactive alias/function browser")
-	flags.Set(cmd, &opts.add, "add", "a", "interactive add form")
-	flags.Set(cmd, &opts.yes, "yes", "y", "skip confirmation, and interactive prompts")
+	flags.Set(cmd, &opts.add, "add", "a", "interactive add function form")
+	flags.Set(cmd, &opts.yes, "yes", "y", "create a missing function without asking")
 
 	flags.Set(cmd, &opts.showVersion, "version", "v", "print version information")
 
@@ -119,62 +119,6 @@ func resolvedVersion() string {
 	return ver
 }
 
-func runAddAlias(cmd *cobra.Command, args []string, opts *rootOptions, cfg domain.Config, cwd string) error {
-	aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
-
-	nameArg := args[0]
-	// Default value for a new alias is cd to current directory
-	defaultValue := "cd " + cwd
-
-	exists, err := aliasManager.Exists(nameArg)
-	if err != nil {
-		return err
-	}
-
-	if exists && !opts.yes && !confirmOverwrite(cmd, aliasManager, nameArg, cfg) {
-		theme := ui.ThemeFromConfig(cfg)
-		cmd.Println(ui.CanceledMessage(theme, "Overwrite"))
-		return nil
-	}
-
-	al := domain.Alias{
-		Name:  nameArg,
-		Value: defaultValue,
-	}
-
-	if err := aliasManager.Add(al); err != nil {
-		return err
-	}
-
-	action := "created"
-	if exists {
-		action = "updated"
-	}
-	printSuccess(cfg, action, nameArg, defaultValue)
-	return nil
-}
-
-func confirmOverwrite(cmd *cobra.Command, aliasManager *alias.Manager, nameArg string, cfg domain.Config) bool {
-	existing, _ := aliasManager.Get(nameArg)
-	theme := ui.ThemeFromConfig(cfg)
-	confirmModel := ui.NewConfirmationModel(
-		"Overwrite Alias",
-		fmt.Sprintf("Alias '%s → %s' already exists. Overwrite?", nameArg, existing.Value),
-		theme,
-	)
-
-	p := tea.NewProgram(confirmModel, tea.WithoutSignalHandler())
-	result, err := p.Run()
-	if err != nil {
-		return false
-	}
-
-	if confirmResult, ok := result.(ui.ConfirmationModel); ok {
-		return confirmResult.ChoiceValue()
-	}
-	return false
-}
-
 func printSuccess(cfg domain.Config, action, aliasName, value string) {
 	theme := ui.ThemeFromConfig(cfg)
 	inline := action == "deleted"
@@ -197,26 +141,6 @@ func openEditor(editorName, filePath string, line int) error {
 		return editorAdapter.OpenAtLine(filePath, line)
 	}
 	return editorAdapter.Open(filePath)
-}
-
-func runAddForm(cmd *cobra.Command, opts *rootOptions, cfg domain.Config, cwd string) error {
-	aliasManager := alias.NewManager(cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
-	defaultName := alias.GenerateAlias(cwd, cfg.AutoAliasSeparator, cfg.AutoAliasLowercase, cfg.DefaultAliasPartLength)
-
-	theme := ui.ThemeFromConfig(cfg)
-	m := ui.NewAliasFormModel(theme, defaultName, "cd "+cwd)
-
-	initialAlias := domain.Alias{
-		Name:  defaultName,
-		Value: "cd " + cwd,
-	}
-
-	exists, err := aliasManager.Exists(defaultName)
-	if err != nil {
-		return err
-	}
-
-	return runAliasFormWorkflow(cmd, cfg, aliasManager, m, initialAlias, exists, false, "Add")
 }
 
 func runAliasFormWorkflow(
@@ -330,81 +254,50 @@ func sortAliases(aliases []domain.Alias, sortBy string) {
 func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *alias.Manager) error {
 	sortAliases(aliases, cfg.DefaultSortBy)
 
-	items := make([]list.Item, 0, len(aliases))
-	for _, al := range aliases {
-		items = append(items, aliasItem{Alias: al, Config: cfg})
-	}
-
 	theme := ui.ThemeFromConfig(cfg)
-	delegate := ui.NewListDelegate(theme, ui.ListDelegateOptions{
-		Spacing:        cfg.ListSpacing,
-		ShowMetadata:   false,
-		MetadataIndent: 1,
-	})
-
-	listModel := ui.NewListModel(items, delegate, 80, 20, theme)
-	listModel.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), len(items))
-	listModel.SetShowStatusBar(false)
-	listModel.SetFilteringEnabled(true)
-
 	model := aliasListModel{
-		list:       listModel,
-		theme:      theme,
-		responsive: ui.NewResponsiveManager(80),
-		manager:    aliasManager,
-		config:     cfg,
+		browser: ui.NewBrowser(aliases, theme, ui.BrowserOptions{
+			Spacing:    cfg.ListSpacing,
+			Fullscreen: cfg.Fullscreen,
+			SelectHelp: "print",
+			ActionKeys: []key.Binding{listKeys.Add, listKeys.Edit, listKeys.Delete, listKeys.ForceDelete},
+		}),
+		theme:   theme,
+		manager: aliasManager,
+		config:  cfg,
 	}
-
-	model.list.AdditionalShortHelpKeys = model.getShortHelpKeys
-	model.list.AdditionalFullHelpKeys = model.allHelpKeys
 
 	opts := tty.GetProgramOptions(tea.WithoutSignalHandler())
-
-	p := tea.NewProgram(model, opts...)
-	if _, err := p.Run(); err != nil {
-		return fmt.Errorf("failed to run interactive list: %w", err)
+	if cfg.Fullscreen {
+		opts = append(opts, tea.WithAltScreen())
 	}
 
+	final, err := tea.NewProgram(model, opts...).Run()
+	if err != nil {
+		return fmt.Errorf("failed to run interactive list: %w", err)
+	}
+	if fm, ok := final.(aliasListModel); ok && fm.output != "" {
+		fmt.Println(fm.output)
+	}
 	return nil
 }
 
-type aliasItem struct {
-	Alias  domain.Alias
-	Config domain.Config
-}
-
-func (a aliasItem) Title() string {
-	fnType := string(a.Alias.Type)
-	if fnType == "" {
-		fnType = "alias"
-	}
-	tagStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(a.Config.Tags)).Bold(true)
-	title := tagStyle.Render("["+fnType+"]") + " " + a.Alias.Name
-	if a.Alias.Description != "" {
-		mutedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(a.Config.Muted))
-		title += " " + mutedStyle.Render("• "+a.Alias.Description)
-	}
-	return title
-}
-
-func (a aliasItem) Description() string {
-	if a.Alias.Value != "" {
-		return a.Alias.Value
-	}
-	return a.Alias.SourceFile
-}
-
-func (a aliasItem) FilterValue() string {
-	return string(a.Alias.Type) + " " + a.Alias.Name + " " + a.Alias.Value + " " + a.Alias.Description
+// listKeys are the interactive list's own actions; the browser handles
+// search, navigation, and preview scrolling.
+var listKeys = struct {
+	Add, Edit, Delete, ForceDelete key.Binding
+}{
+	Add:         key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add alias")),
+	Edit:        key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit")),
+	Delete:      key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
+	ForceDelete: key.NewBinding(key.WithKeys("D"), key.WithHelp("D", "force delete")),
 }
 
 type aliasListModel struct {
-	list            list.Model
+	browser         ui.Browser
 	theme           ui.Theme
-	responsive      *ui.ResponsiveManager
 	manager         *alias.Manager
 	config          domain.Config
-	message         string
 	confirmMode     bool
 	confirmModel    *ui.ConfirmationModel
 	addMode         bool
@@ -413,426 +306,321 @@ type aliasListModel struct {
 	editModel       *ui.AliasFormModel
 	editingAlias    string
 	pendingAction   string
-	pendingItem     aliasItem
+	pendingItem     domain.Alias
 	pendingBookmark *domain.Alias
 	screenW         int
 	screenH         int
-}
-
-func (m *aliasListModel) updateTitle() {
-	visibleCount := len(m.list.VisibleItems())
-	totalCount := len(m.list.Items())
-
-	if m.list.FilterState() == list.Filtering || m.list.FilterState() == list.FilterApplied {
-		if visibleCount != totalCount {
-			m.list.Title = fmt.Sprintf("%s Functions (%d/%d)", icon.Bookmarks.String(), visibleCount, totalCount)
-		} else {
-			m.list.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), totalCount)
-		}
-	} else {
-		m.list.Title = fmt.Sprintf("%s Functions (%d)", icon.Bookmarks.String(), totalCount)
-	}
-}
-
-func (m aliasListModel) allHelpKeys() []key.Binding {
-	if m.list.FilterState() == list.Filtering {
-		return []key.Binding{
-			key.NewBinding(
-				key.WithKeys("enter"),
-				key.WithHelp("enter", "run alias"),
-			),
-		}
-	}
-
-	return []key.Binding{
-		key.NewBinding(
-			key.WithKeys("enter"),
-			key.WithHelp("enter", "run alias"),
-		),
-		key.NewBinding(
-			key.WithKeys("a"),
-			key.WithHelp("a", "add alias"),
-		),
-		key.NewBinding(
-			key.WithKeys("e"),
-			key.WithHelp("e", "edit alias"),
-		),
-		key.NewBinding(
-			key.WithKeys("d"),
-			key.WithHelp("d", "delete alias"),
-		),
-		key.NewBinding(
-			key.WithKeys("D"),
-			key.WithHelp("D", "force delete"),
-		),
-	}
-}
-
-func (m aliasListModel) getShortHelpKeys() []key.Binding {
-	allKeys := m.allHelpKeys()
-
-	var splitAt int
-	switch m.responsive.Breakpoint() {
-	case ui.BreakpointXL:
-		splitAt = 2
-	case ui.BreakpointLG:
-		splitAt = 1
-	default:
-		splitAt = 1
-	}
-
-	return allKeys[:splitAt]
-}
-
-func (m aliasListModel) getFullHelpKeys() []key.Binding {
-	allKeys := m.allHelpKeys()
-
-	var splitAt int
-	switch m.responsive.Breakpoint() {
-	case ui.BreakpointXS:
-		splitAt = 1
-	case ui.BreakpointSM:
-		splitAt = 1
-	case ui.BreakpointMD:
-		splitAt = 2
-	default:
-		return []key.Binding{}
-	}
-
-	return allKeys[splitAt:]
+	// output is printed after the UI exits (the selected value).
+	output   string
+	quitting bool
 }
 
 func (m aliasListModel) Init() tea.Cmd {
-	return nil
+	return m.browser.Init()
+}
+
+// sizeForm passes the modal size to a form.
+func (m aliasListModel) sizeForm(form *ui.AliasFormModel) *ui.AliasFormModel {
+	if m.screenW == 0 {
+		return form
+	}
+	mw, mh := modalDimensions(m.screenW, m.screenH)
+	updated, _ := form.Update(tea.WindowSizeMsg{Width: mw, Height: mh})
+	if fm, ok := updated.(ui.AliasFormModel); ok {
+		return &fm
+	}
+	return form
 }
 
 func (m aliasListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.editMode && m.editModel != nil {
-		switch msg := msg.(type) {
-		case tea.WindowSizeMsg:
-			m.screenW = msg.Width
-			m.screenH = msg.Height
-			m.responsive.SetWidth(msg.Width)
-			width, height := m.responsive.GetListDimensions(msg.Width, msg.Height)
-			m.list.SetSize(width, height)
-			mw, mh := modalDimensions(msg.Width, msg.Height)
-			updatedForm, _ := m.editModel.Update(tea.WindowSizeMsg{Width: mw, Height: mh})
-			if fm, ok := updatedForm.(ui.AliasFormModel); ok {
-				m.editModel = &fm
-			}
-			return m, nil
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		m.screenW, m.screenH = size.Width, size.Height
+		m.browser.Resize(size.Width, size.Height)
+		if m.addModel != nil {
+			m.addModel = m.sizeForm(m.addModel)
 		}
-
-		var cmd tea.Cmd
-		var updatedModel tea.Model
-		updatedModel, cmd = m.editModel.Update(msg)
-		if updatedForm, ok := updatedModel.(ui.AliasFormModel); ok {
-			m.editModel = &updatedForm
-		}
-
-		if m.editModel.IsCompleted() {
-			m.editMode = false
-			nameInput, valueInput, descInput := m.editModel.Values()
-
-			// Load old alias to preserve fields if needed
-			var oldAl domain.Alias
-			var loadErr error
-			oldAl, loadErr = m.manager.Get(m.editingAlias)
-
-			// Function files are renamed/updated in place, keeping their contents.
-			if loadErr == nil && oldAl.Type.IsFile() {
-				if _, err := m.manager.UpdateFunction(oldAl.Name, nameInput, descInput); err != nil {
-					m.message = fmt.Sprintf("✗ Failed to update: %s", err)
-				} else {
-					m.reloadList()
-				}
-				m.editModel = nil
-				m.updateTitle()
-				return m, nil
-			}
-
-			// If the name changed, delete the old one
-			if m.editingAlias != nameInput {
-				if err := m.manager.Delete(m.editingAlias); err != nil {
-					m.message = fmt.Sprintf("✗ Failed to delete old alias: %s", err)
-					m.editModel = nil
-					return m, nil
-				}
-			}
-
-			al := domain.Alias{
-				Name:        nameInput,
-				Value:       valueInput,
-				Description: descInput,
-			}
-			if loadErr == nil {
-				al.SourceFile = oldAl.SourceFile
-			}
-
-			if err := m.manager.Add(al); err != nil {
-				m.message = fmt.Sprintf("✗ Failed to update: %s", err)
-			} else {
-				m.reloadList()
-			}
-			m.editModel = nil
-			m.updateTitle()
-			return m, nil
-		} else if m.editModel.IsCancelled() {
-			m.editMode = false
-			m.editModel = nil
-			return m, nil
-		}
-
-		return m, cmd
-	}
-
-	if m.addMode && m.addModel != nil {
-		switch msg := msg.(type) {
-		case tea.WindowSizeMsg:
-			m.screenW = msg.Width
-			m.screenH = msg.Height
-			m.responsive.SetWidth(msg.Width)
-			width, height := m.responsive.GetListDimensions(msg.Width, msg.Height)
-			m.list.SetSize(width, height)
-			mw, mh := modalDimensions(msg.Width, msg.Height)
-			updatedForm, _ := m.addModel.Update(tea.WindowSizeMsg{Width: mw, Height: mh})
-			if fm, ok := updatedForm.(ui.AliasFormModel); ok {
-				m.addModel = &fm
-			}
-			return m, nil
-		}
-
-		var cmd tea.Cmd
-		var updatedModel tea.Model
-		updatedModel, cmd = m.addModel.Update(msg)
-		if updatedForm, ok := updatedModel.(ui.AliasFormModel); ok {
-			m.addModel = &updatedForm
-		}
-
-		if m.addModel.IsCompleted() {
-			m.addMode = false
-			nameInput, valueInput, descInput := m.addModel.Values()
-			al := domain.Alias{
-				Name:        nameInput,
-				Value:       valueInput,
-				Description: descInput,
-			}
-			m.addModel = nil
-
-			// Check for existing alias — show overwrite confirmation if needed
-			exists, _ := m.manager.Exists(nameInput)
-			if exists {
-				m.pendingAction = "Overwrite"
-				m.pendingBookmark = &al
-				existing, _ := m.manager.Get(nameInput)
-				confirmModel := ui.NewConfirmationModel(
-					"Overwrite Alias",
-					fmt.Sprintf("'%s → %s' exists. Overwrite?", nameInput, existing.Value),
-					m.theme,
-				)
-				m.confirmModel = &confirmModel
-				m.confirmMode = true
-				return m, confirmModel.Init()
-			}
-
-			if err := m.manager.Add(al); err != nil {
-				m.message = fmt.Sprintf("✗ Failed to add: %s", err)
-			} else {
-				m.reloadList()
-			}
-			m.updateTitle()
-			return m, nil
-		} else if m.addModel.IsCancelled() {
-			m.addMode = false
-			m.addModel = nil
-			return m, nil
-		}
-
-		return m, cmd
-	}
-
-	if m.confirmMode && m.confirmModel != nil {
-		switch msg := msg.(type) {
-		case tea.KeyMsg:
-			updated, cmd := m.confirmModel.Update(msg)
-			if updatedConfirm, ok := updated.(ui.ConfirmationModel); ok {
-				m.confirmModel = &updatedConfirm
-				if cmd != nil {
-					if _, isQuit := cmd().(tea.QuitMsg); isQuit {
-						confirmed := m.confirmModel.ChoiceValue()
-						m.confirmMode = false
-						if confirmed {
-							return m.executeAction()
-						} else {
-							if m.pendingAction != "Delete" {
-								m.message = fmt.Sprintf("%s cancelled", m.pendingAction)
-							}
-							m.pendingAction = ""
-							return m, nil
-						}
-					}
-				}
-			}
-			return m, cmd
+		if m.editModel != nil {
+			m.editModel = m.sizeForm(m.editModel)
 		}
 		return m, nil
 	}
 
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.screenW = msg.Width
-		m.screenH = msg.Height
-		m.responsive.SetWidth(msg.Width)
-		width, height := m.responsive.GetListDimensions(msg.Width, msg.Height)
-		m.list.SetSize(width, height)
-		m.list.AdditionalShortHelpKeys = m.getShortHelpKeys
-		return m, nil
+	switch {
+	case m.editMode && m.editModel != nil:
+		return m.updateEdit(msg)
+	case m.addMode && m.addModel != nil:
+		return m.updateAdd(msg)
+	case m.confirmMode && m.confirmModel != nil:
+		return m.updateConfirm(msg)
+	}
 
-	case tea.KeyMsg:
-		if m.list.FilterState() == list.Filtering {
-			switch msg.String() {
-			case "q", "esc", "ctrl+c":
-				return m, tea.Quit
-			case "enter":
-				if item, ok := m.list.SelectedItem().(aliasItem); ok {
-					fmt.Println(item.Alias.Value)
-					return m, tea.Quit
-				}
-			case "e", "n", "d", "D", "a":
-				var cmd tea.Cmd
-				m.list, cmd = m.list.Update(msg)
-				return m, cmd
-			}
-			var cmd tea.Cmd
-			m.list, cmd = m.list.Update(msg)
-			return m, cmd
-		}
-
-		switch msg.String() {
-		case "q", "esc", "ctrl+c":
-			return m, tea.Quit
-		case "enter":
-			if item, ok := m.list.SelectedItem().(aliasItem); ok {
-				fmt.Println(item.Alias.Value)
-				return m, tea.Quit
-			}
-		case "a":
-			cwd, err := os.Getwd()
-			if err != nil {
-				m.message = "✗ Failed to get current directory"
-				return m, nil
-			}
-			defaultName := alias.GenerateAlias(cwd, m.config.AutoAliasSeparator, m.config.AutoAliasLowercase, m.config.DefaultAliasPartLength)
-			formModel := ui.NewAliasFormModel(m.theme, defaultName, "cd "+cwd)
-			m.addModel = &formModel
-			m.addMode = true
-
-			if m.screenW > 0 {
-				mw, mh := modalDimensions(m.screenW, m.screenH)
-				updatedForm, _ := m.addModel.Update(tea.WindowSizeMsg{Width: mw, Height: mh})
-				if fm, ok := updatedForm.(ui.AliasFormModel); ok {
-					m.addModel = &fm
-				}
-			}
-
-			return m, formModel.Init()
-		case "e":
-			if item, ok := m.list.SelectedItem().(aliasItem); ok {
-				formModel := ui.NewAliasFormModelEdit(m.theme, item.Alias)
-				m.editModel = &formModel
-				m.editMode = true
-				m.editingAlias = item.Alias.Name
-
-				if m.screenW > 0 {
-					mw, mh := modalDimensions(m.screenW, m.screenH)
-					updatedForm, _ := m.editModel.Update(tea.WindowSizeMsg{Width: mw, Height: mh})
-					if fm, ok := updatedForm.(ui.AliasFormModel); ok {
-						m.editModel = &fm
-					}
-				}
-
-				return m, formModel.Init()
-			}
-		case "d":
-			if item, ok := m.list.SelectedItem().(aliasItem); ok {
-				if !m.config.ConfirmDelete {
-					if err := m.manager.Delete(item.Alias.Name); err != nil {
-						m.message = fmt.Sprintf("✗ Failed to delete: %s", err)
-					} else {
-						m.reloadList()
-					}
-					return m, nil
-				}
-				m.pendingAction = "Delete"
-				m.pendingItem = item
-				confirmModel := ui.NewConfirmationModel(
-					"Delete Alias",
-					fmt.Sprintf("Delete alias '%s'?", item.Alias.Name),
-					m.theme,
-				).WithTitleColor(m.theme.Error)
-				m.confirmModel = &confirmModel
-				m.confirmMode = true
-				return m, confirmModel.Init()
-			}
-		case "D":
-			if item, ok := m.list.SelectedItem().(aliasItem); ok {
-				if err := m.manager.Delete(item.Alias.Name); err != nil {
-					m.message = fmt.Sprintf("✗ Failed to delete: %s", err)
-				} else {
-					items := m.list.Items()
-					filtered := make([]list.Item, 0, len(items))
-					for _, listItem := range items {
-						if aItem, ok := listItem.(aliasItem); ok {
-							if aItem.Alias.Name != item.Alias.Name {
-								filtered = append(filtered, aItem)
-							}
-						}
-					}
-					m.list.SetItems(filtered)
-					m.updateTitle()
-				}
-			}
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		if model, cmd, handled := m.handleKey(msg); handled {
+			return model, cmd
 		}
 	}
 
 	var cmd tea.Cmd
-	m.list, cmd = m.list.Update(msg)
-	m.updateTitle()
+	m.browser, cmd = m.browser.Update(msg)
 	return m, cmd
 }
 
+// handleKey runs the list's own keys: quitting, selecting, and the
+// single-letter actions (only while the search does not have focus).
+func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m.quit("")
+	case "enter":
+		item := m.browser.Selected()
+		if item == nil {
+			return m, nil, true
+		}
+		if !m.browser.Split() && !m.browser.PreviewMode() {
+			m.browser.OpenPreview()
+			return m, nil, true
+		}
+		return m.quit(item.Value)
+	}
+	if !m.browser.ListFocused() {
+		return m, nil, false
+	}
+
+	switch msg.String() {
+	case "q":
+		return m.quit("")
+	case "esc":
+		if m.browser.PreviewMode() {
+			return m, nil, false
+		}
+		if m.browser.ClearSearch() {
+			return m, nil, true
+		}
+		return m.quit("")
+	case "a":
+		cwd, err := os.Getwd()
+		if err != nil {
+			m.browser.SetStatus("✗ Failed to get current directory")
+			return m, nil, true
+		}
+		defaultName := alias.GenerateAlias(cwd, m.config.AutoAliasSeparator, m.config.AutoAliasLowercase, m.config.DefaultAliasPartLength)
+		formModel := ui.NewAliasFormModel(m.theme, defaultName, "cd "+cwd)
+		m.addModel = m.sizeForm(&formModel)
+		m.addMode = true
+		return m, formModel.Init(), true
+	case "e":
+		item := m.browser.Selected()
+		if item == nil {
+			return m, nil, true
+		}
+		formModel := ui.NewAliasFormModelEdit(m.theme, *item)
+		m.editModel = m.sizeForm(&formModel)
+		m.editMode = true
+		m.editingAlias = item.Name
+		return m, formModel.Init(), true
+	case "d":
+		item := m.browser.Selected()
+		if item == nil {
+			return m, nil, true
+		}
+		if !m.config.ConfirmDelete {
+			m.deleteItem(item.Name)
+			return m, nil, true
+		}
+		m.pendingAction = "Delete"
+		m.pendingItem = *item
+		confirmModel := ui.NewConfirmationModel(
+			"Delete",
+			fmt.Sprintf("Delete %s '%s'?", ui.TypeLabel(item.Type), item.Name),
+			m.theme,
+		).WithTitleColor(m.theme.Error)
+		m.confirmModel = &confirmModel
+		m.confirmMode = true
+		return m, confirmModel.Init(), true
+	case "D":
+		if item := m.browser.Selected(); item != nil {
+			m.deleteItem(item.Name)
+		}
+		return m, nil, true
+	}
+	return m, nil, false
+}
+
+func (m aliasListModel) quit(output string) (tea.Model, tea.Cmd, bool) {
+	m.output = output
+	m.quitting = true
+	return m, tea.Quit, true
+}
+
+func (m *aliasListModel) deleteItem(name string) {
+	if err := m.manager.Delete(name); err != nil {
+		m.browser.SetStatus(fmt.Sprintf("✗ Failed to delete: %s", err))
+		return
+	}
+	m.reloadList()
+	m.browser.SetStatus(fmt.Sprintf("✓ Deleted %s", name))
+}
+
+func (m aliasListModel) updateEdit(msg tea.Msg) (tea.Model, tea.Cmd) {
+	updatedModel, cmd := m.editModel.Update(msg)
+	if updatedForm, ok := updatedModel.(ui.AliasFormModel); ok {
+		m.editModel = &updatedForm
+	}
+
+	if m.editModel.IsCancelled() {
+		m.editMode = false
+		m.editModel = nil
+		return m, nil
+	}
+	if !m.editModel.IsCompleted() {
+		return m, cmd
+	}
+
+	m.editMode = false
+	nameInput, valueInput, descInput := m.editModel.Values()
+	m.editModel = nil
+
+	oldAl, loadErr := m.manager.Get(m.editingAlias)
+
+	// Function files are renamed/updated in place, keeping their contents.
+	if loadErr == nil && oldAl.Type.IsFile() {
+		if _, err := m.manager.UpdateFunction(oldAl.Name, nameInput, descInput); err != nil {
+			m.browser.SetStatus(fmt.Sprintf("✗ Failed to update: %s", err))
+		} else {
+			m.reloadList()
+		}
+		return m, nil
+	}
+
+	// If the name changed, delete the old one
+	if m.editingAlias != nameInput {
+		if err := m.manager.Delete(m.editingAlias); err != nil {
+			m.browser.SetStatus(fmt.Sprintf("✗ Failed to delete old alias: %s", err))
+			return m, nil
+		}
+	}
+
+	al := domain.Alias{
+		Name:        nameInput,
+		Value:       valueInput,
+		Description: descInput,
+	}
+	if loadErr == nil {
+		al.SourceFile = oldAl.SourceFile
+	}
+
+	if err := m.manager.Add(al); err != nil {
+		m.browser.SetStatus(fmt.Sprintf("✗ Failed to update: %s", err))
+	} else {
+		m.reloadList()
+	}
+	return m, nil
+}
+
+func (m aliasListModel) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
+	updatedModel, cmd := m.addModel.Update(msg)
+	if updatedForm, ok := updatedModel.(ui.AliasFormModel); ok {
+		m.addModel = &updatedForm
+	}
+
+	if m.addModel.IsCancelled() {
+		m.addMode = false
+		m.addModel = nil
+		return m, nil
+	}
+	if !m.addModel.IsCompleted() {
+		return m, cmd
+	}
+
+	m.addMode = false
+	nameInput, valueInput, descInput := m.addModel.Values()
+	al := domain.Alias{
+		Name:        nameInput,
+		Value:       valueInput,
+		Description: descInput,
+	}
+	m.addModel = nil
+
+	// Check for existing alias — show overwrite confirmation if needed
+	if exists, _ := m.manager.Exists(nameInput); exists {
+		m.pendingAction = "Overwrite"
+		m.pendingBookmark = &al
+		existing, _ := m.manager.Get(nameInput)
+		confirmModel := ui.NewConfirmationModel(
+			"Overwrite Alias",
+			fmt.Sprintf("'%s → %s' exists. Overwrite?", nameInput, existing.Value),
+			m.theme,
+		)
+		m.confirmModel = &confirmModel
+		m.confirmMode = true
+		return m, confirmModel.Init()
+	}
+
+	if err := m.manager.Add(al); err != nil {
+		m.browser.SetStatus(fmt.Sprintf("✗ Failed to add: %s", err))
+	} else {
+		m.reloadList()
+	}
+	return m, nil
+}
+
+func (m aliasListModel) updateConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	updated, cmd := m.confirmModel.Update(keyMsg)
+	updatedConfirm, ok := updated.(ui.ConfirmationModel)
+	if !ok {
+		return m, cmd
+	}
+	m.confirmModel = &updatedConfirm
+	if cmd == nil {
+		return m, nil
+	}
+	if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
+		return m, cmd
+	}
+
+	m.confirmMode = false
+	if m.confirmModel.ChoiceValue() {
+		return m.executeAction()
+	}
+	if m.pendingAction != "Delete" {
+		m.browser.SetStatus(fmt.Sprintf("%s cancelled", m.pendingAction))
+	}
+	m.pendingAction = ""
+	return m, nil
+}
+
 func (m aliasListModel) View() string {
-	listView := m.responsive.FullWidthFrameStyle(m.theme).Render(m.list.View())
-
-	if m.message != "" {
-		listView = listView + "\n\n" + m.message
+	if m.quitting {
+		// Clear the inline UI so only the printed result remains.
+		return ""
 	}
-
-	if m.addMode && m.addModel != nil {
-		return ui.Center(listView, m.addModel.View(), m.screenW, m.screenH)
+	view := m.browser.View()
+	var modal string
+	switch {
+	case m.addMode && m.addModel != nil:
+		modal = m.addModel.View()
+	case m.editMode && m.editModel != nil:
+		modal = m.editModel.View()
+	case m.confirmMode && m.confirmModel != nil:
+		modal = m.confirmModel.View()
+	default:
+		return view
 	}
-
-	if m.editMode && m.editModel != nil {
-		return ui.Center(listView, m.editModel.View(), m.screenW, m.screenH)
-	}
-
-	if m.confirmMode && m.confirmModel != nil {
-		return ui.Center(listView, m.confirmModel.View(), m.screenW, m.screenH)
-	}
-
-	return listView
+	return ui.Center(view, modal, m.screenW, lipgloss.Height(view))
 }
 
 func (m *aliasListModel) reloadList() {
 	aliases, err := m.manager.Load()
-	if err == nil {
-		sortAliases(aliases, m.config.DefaultSortBy)
-		items := make([]list.Item, 0, len(aliases))
-		for _, b := range aliases {
-			items = append(items, aliasItem{Alias: b, Config: m.config})
-		}
-		m.list.SetItems(items)
+	if err != nil {
+		m.browser.SetStatus(fmt.Sprintf("✗ Failed to reload: %s", err))
+		return
 	}
+	sortAliases(aliases, m.config.DefaultSortBy)
+	m.browser.SetItems(aliases)
 }
 
 func modalDimensions(screenW, screenH int) (width, height int) {
@@ -851,29 +639,14 @@ func modalDimensions(screenW, screenH int) (width, height int) {
 func (m aliasListModel) executeAction() (tea.Model, tea.Cmd) {
 	switch m.pendingAction {
 	case "Delete":
-		if err := m.manager.Delete(m.pendingItem.Alias.Name); err != nil {
-			m.message = fmt.Sprintf("✗ Failed to delete: %s", err)
-		} else {
-			items := m.list.Items()
-			filtered := make([]list.Item, 0, len(items))
-			for _, item := range items {
-				if aItem, ok := item.(aliasItem); ok {
-					if aItem.Alias.Name != m.pendingItem.Alias.Name {
-						filtered = append(filtered, item)
-					}
-				}
-			}
-			m.list.SetItems(filtered)
-			m.updateTitle()
-		}
+		m.deleteItem(m.pendingItem.Name)
 	case "Overwrite":
 		if m.pendingBookmark != nil {
 			if err := m.manager.Add(*m.pendingBookmark); err != nil {
-				m.message = fmt.Sprintf("✗ Failed to overwrite: %s", err)
+				m.browser.SetStatus(fmt.Sprintf("✗ Failed to overwrite: %s", err))
 			} else {
-				m.message = fmt.Sprintf("✓ Overwritten: %s", m.pendingBookmark.Name)
 				m.reloadList()
-				m.updateTitle()
+				m.browser.SetStatus(fmt.Sprintf("✓ Overwritten: %s", m.pendingBookmark.Name))
 			}
 			m.pendingBookmark = nil
 		}

@@ -22,7 +22,9 @@ type Theme struct {
 	Border               lipgloss.Color
 	Error                lipgloss.Color
 	Success              lipgloss.Color
-	PlainText            bool
+	// Highlight is the background for matched words in the preview.
+	Highlight lipgloss.Color
+	PlainText bool
 }
 
 // ThemeFromConfig builds a theme with safe fallbacks.
@@ -40,6 +42,7 @@ func ThemeFromConfig(cfg domain.Config) Theme {
 		Border:               resolveColor(cfg.Border, "08"),
 		Error:                resolveColor(cfg.Error, "01"),
 		Success:              resolveColor(resolveFallback(cfg.Success, cfg.Primary), "02"),
+		Highlight:            resolveColor(cfg.Highlight, "03"),
 		PlainText:            cfg.PlainText,
 	}
 }

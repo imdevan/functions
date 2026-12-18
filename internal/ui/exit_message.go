@@ -32,12 +32,12 @@ func CanceledMessage(theme Theme, action ...string) string {
 		Render(titleStyled)
 }
 
-// SuccessMessage renders a confirmation message for bookmark add/edit/delete.
+// SuccessMessage renders a confirmation message for function add/edit/delete.
 // action should be "created", "updated", or "deleted".
 // body is the pre-formatted content to display below the title.
 // inline renders title and body on one line without a border.
 func SuccessMessage(theme Theme, action, body string, inline bool) string {
-	return SuccessMessageWithTitle(theme, fmt.Sprintf("Bookmark %s:", action), body, inline)
+	return SuccessMessageWithTitle(theme, fmt.Sprintf("Function %s:", action), body, inline)
 }
 
 // SuccessMessageWithTitle renders a success box with a custom title and body.

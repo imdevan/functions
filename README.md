@@ -14,6 +14,8 @@ A function manager for your favorite shell
 
 ```bash
 fm                                  # Open interactive function browser (TUI)
+fm <name> [-y]                      # Open a function/script/alias in your editor; offer to create it if missing
+fm -a                               # Create a function with the interactive add form
 fm add [name] [-g|-l|-s]            # Create a script (default), global, or lib function from a template
 fm edit [name]                      # Edit a function or script directly in your editor
 fm open [name]                      # Open a function, script, or alias file in your editor
@@ -25,6 +27,16 @@ fm config init                      # Generate default configuration file
 fm eject-templates [type...] [-f]   # Copy built-in templates (script, global, lib) to ~/.config/funcs/templates
 fm sync [-y] [-n]                   # Update index and script aliases to match the functions dir
 ```
+
+### Opening by name
+
+```bash
+fm deploy        # deploy exists: opens its file in your editor
+fm newthing      # not found: "'newthing' does not exist. Create it as a script?" then runs `fm add newthing`
+fm newthing -y   # create without asking
+```
+
+Names match a function's name or its alias. A plain alias (no file of its own) opens the alias file. New functions use `default_func_type` and `open_in_editor`, the same as `fm add`.
 
 ### Adding functions
 
@@ -109,7 +121,25 @@ Default storage directory: `~/.functions`
 - **`lib`**: Library functions imported by other functions via `source "$FUNCTIONS_ROOT/lib/<lib_name>.sh"`.
 - **`scripts`**: Standalone executable scripts triggered via `fm run <script_name>` or automatically created script aliases in `scripts/aliases.zsh`.
 
-The interactive browser (`fm`) lists every file under `functions_dir`, including subfolders. Files outside `global`, `lib`, and `scripts` show up as `[function]`. Barrel files (`index.*`, `scripts/aliases.*`), hidden files, and `*.zwc` files are skipped. Symlinks are followed, so a stowed `~/.functions` works.
+The interactive browser (`fm`) lists every file under `functions_dir`, including subfolders. Files outside `global`, `lib`, and `scripts` show up as `func`. Barrel files (`index.*`, `scripts/aliases.*`), hidden files, and `*.zwc` files are skipped. Symlinks are followed, so a stowed `~/.functions` works.
+
+## Interactive Browser
+
+`fm` (or `fm -i`) opens an inline browser: a search box, type tabs, and the list on the left, and the selected function's source on the right, with line numbers. For aliases, the alias file is shown with the alias's line marked and scrolled into view. Matches of the name and the search term are highlighted. Below 80 columns only the list is shown; `enter` opens the code preview full width.
+
+| Key | Action |
+| --- | --- |
+| `/` | Search (filters by name, description, and value); `esc` or `↓` returns to the list |
+| `tab` / `shift+tab` | Cycle type: all, global, lib, scripts, funcs, aliases |
+| `↑`/`↓`, `j`/`k` | Move selection (`ctrl+n`/`ctrl+p` while searching) |
+| `J`/`K`, `shift+↑`/`shift+↓`, `ctrl+d`/`ctrl+u` | Scroll the code preview |
+| `enter` | Print the selected value and exit |
+| `a` / `e` / `d` / `D` | Add alias, edit, delete (with confirmation), delete without confirmation |
+| `esc` | Clear the search, or quit when it is empty |
+| `q`, `ctrl+c` | Quit |
+| `?` | Show all keys |
+
+The browser is capped at 40 lines below the prompt. Set `fullscreen = true` to use the whole terminal instead, and `highlight` to change the match color.
 
 ## Configuration
 
