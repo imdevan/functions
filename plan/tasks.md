@@ -140,3 +140,36 @@ basically the same operation that is run after all other commands as it's own co
 with arg: open lgs in editor
 no arg: open .functions in editor
 if possible on save and close: run sync
+
+
+## Feature 9: funcs default command with name
+what is going on here?: 
+~ ❯ funcs name
+
+ ╭──────────────────────╮
+ │                      │
+ │  Bookmark created:  │
+ │ name → cd /home/devy │
+ │                      │
+ ╰──────────────────────╯
+funcs should not create a bookmark.
+
+`funcs name` should:
+- function / script exists: open function  /script in $editor
+- doesn't exit: prompt user: paraphrasing: "function does not exist. create?"
+
+- [x] 9.1 remove bookmark behaviour from the root command
+  - [x] 9.1.1 drop `runAddAlias` (`cd <cwd>` bookmark) and `runAddForm`; `-a/--add` now opens the function add form
+  - [x] 9.1.2 success box title "Bookmark created:" -> "Function created:"
+  - [x] 9.1.3 remove bookmark integration test
+- [x] 9.2 `funcs <name>` when it exists (by name or alias): open its file in the editor (plain alias -> alias file)
+- [x] 9.3 `funcs <name>` when missing: confirm "'<name>' does not exist. Create it as a <type>?" then run the `add` flow
+  - [x] 9.3.1 `-y/--yes` creates without asking
+- [x] 9.4 tests (open existing script, open global, create missing with -y) and README
+- [x] 9.5 interactive list `a` key still opens the old bookmark form (`cd <cwd>`); switch it to the function add form
+  - [x] 9.5.1 `ui.FunctionFormModel`: the huh add function form as an embeddable modal (esc cancels); `RunFunctionForm` shares the same builder
+  - [x] 9.5.2 `a` opens it pre-set to `default_func_type`; submit creates the file from its template, reloads the list, and opens it when `open_in_editor` is set
+  - [x] 9.5.3 an existing function file asks to overwrite; old `cd <cwd>` bookmark / `pendingBookmark` path removed
+  - [x] 9.5.4 interactive list manager loads templates; help label "add function"; README key table
+  - [x] 9.5.5 tests: form opens/cancels, creates a function, overwrite confirmation
+- [ ] 9.6 if name matches several kinds (e.g. a script and an alias) let the user choose which to open
