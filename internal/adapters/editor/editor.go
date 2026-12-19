@@ -30,26 +30,37 @@ func (a Adapter) Open(path string) error {
 
 // OpenAtLine opens a file at a specific line number.
 func (a Adapter) OpenAtLine(path string, line int) error {
+	cmd, err := a.Cmd(path, line)
+	if err != nil {
+		return err
+	}
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	return cmd.Run()
+}
+
+// Cmd builds (without running) the command that opens path in the editor,
+// at line when line > 0 and the editor supports it. Its stdio is unset so
+// callers such as tea.ExecProcess can attach the terminal themselves.
+func (a Adapter) Cmd(path string, line int) (*exec.Cmd, error) {
 	command := ResolveCommand(a.Command)
-	if command == "" {
-		return errors.New("editor command is required")
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return nil, errors.New("editor command is required")
 	}
-
-	if IsVim(command) {
-		return OpenVimAtLine(command, path, line)
+	args := append([]string{}, fields[1:]...)
+	switch {
+	case line <= 0:
+		args = append(args, path)
+	case IsVim(command), IsNano(command), IsEmacs(command):
+		args = append(args, fmt.Sprintf("+%d", line), path)
+	case IsVSCode(command):
+		args = append(args, "-g", fmt.Sprintf("%s:%d", path, line))
+	default:
+		args = append(args, path)
 	}
-	if IsNano(command) {
-		return OpenNanoAtLine(command, path, line)
-	}
-	if IsVSCode(command) {
-		return OpenVSCodeAtLine(command, path, line)
-	}
-	if IsEmacs(command) {
-		return OpenEmacsAtLine(command, path, line)
-	}
-
-	// For unknown editors, just open normally
-	return a.Open(path)
+	return exec.Command(fields[0], args...), nil
 }
 
 // OpenAtEnd opens a file and positions the cursor at the end when supported.

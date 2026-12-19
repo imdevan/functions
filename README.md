@@ -133,11 +133,32 @@ The interactive browser (`fm`) lists every file under `functions_dir`, including
 | `tab` / `shift+tab` | Cycle type: all, global, lib, scripts, funcs, aliases |
 | `↑`/`↓`, `j`/`k` | Move selection (`ctrl+n`/`ctrl+p` while searching) |
 | `J`/`K`, `shift+↑`/`shift+↓`, `ctrl+d`/`ctrl+u` | Scroll the code preview |
-| `enter` | Print the selected value and exit |
+| `enter` | Run the selected function, script, or alias (asks for arguments when it takes any) |
+| `r` | Run with arguments: always asks for them |
+| `o` | Open the code in your editor (at the function's line), then return to the list |
 | `a` / `e` / `d` / `D` | Add alias, edit, delete (with confirmation), delete without confirmation |
 | `esc` | Clear the search, or quit when it is empty |
 | `q`, `ctrl+c` | Quit |
 | `?` | Show all keys |
+
+### Running from the browser
+
+`enter` exits the browser and runs the selection in a child `$shell -c` with the terminal attached; the command is echoed first (`❯ greet bob`) and its exit status becomes `fm`'s.
+
+- **Functions** in a global/lib/func file: the functions index is sourced (so other globals are available), then the file, then the function is called.
+- **Scripts**: executed directly, or through the shell when not executable.
+- **Aliases**: the alias value is run with any arguments appended.
+
+Before running, `fm` checks whether the function reads arguments: a reference to `$1`…`$9`, `$@`, `$*`, `$#`, or `$argv` in its body (comments ignored), or a `# Usage:` / `# Args:` comment containing `<` or `[`. If so, a prompt asks for them, with the usage line as a hint. Arguments are passed to the shell as typed, so quoting, globs, and `$VARS` work. Submit it empty to run without arguments, or `esc` to go back.
+
+```sh
+# Usage: greet <name> [greeting]
+greet() {
+  echo "${2:-hello} $1"
+}
+```
+
+Because it runs in a child shell, a function that changes the current shell (`cd`, `export`) has no effect after it exits.
 
 The browser is capped at 40 lines below the prompt. Set `fullscreen = true` to use the whole terminal instead, and `highlight` to change the match color.
 

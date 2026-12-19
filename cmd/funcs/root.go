@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime/debug"
 	"strings"
 
@@ -259,9 +261,9 @@ func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *al
 		browser: ui.NewBrowser(aliases, theme, ui.BrowserOptions{
 			Spacing:     cfg.ListSpacing,
 			Fullscreen:  cfg.Fullscreen,
-			SelectHelp:  "print",
+			SelectHelp:  "run",
 			Definitions: aliasManager.Definitions,
-			ActionKeys:  []key.Binding{listKeys.Add, listKeys.Edit, listKeys.Delete, listKeys.ForceDelete},
+			ActionKeys:  []key.Binding{listKeys.Open, listKeys.RunArgs, listKeys.Add, listKeys.Edit, listKeys.Delete, listKeys.ForceDelete},
 		}),
 		theme:   theme,
 		manager: aliasManager,
@@ -277,8 +279,42 @@ func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *al
 	if err != nil {
 		return fmt.Errorf("failed to run interactive list: %w", err)
 	}
-	if fm, ok := final.(aliasListModel); ok && fm.output != "" {
+	fm, ok := final.(aliasListModel)
+	if !ok {
+		return nil
+	}
+	if fm.output != "" {
 		fmt.Println(fm.output)
+	}
+	if fm.run != nil {
+		return runTarget(cfg, aliasManager, *fm.run)
+	}
+	return nil
+}
+
+// runRequest is a function the user chose to run from the list; it runs
+// after the UI exits so it gets the terminal.
+type runRequest struct {
+	target alias.RunTarget
+	args   string
+}
+
+// runTarget runs the chosen function in a child shell with the terminal
+// attached. A non-zero exit status is passed on as the process's own.
+func runTarget(cfg domain.Config, aliasManager *alias.Manager, req runRequest) error {
+	theme := ui.ThemeFromConfig(cfg)
+	line := alias.CommandLine(req.target, req.args)
+	fmt.Fprintln(os.Stderr, lipgloss.NewStyle().Foreground(theme.Muted).Render("❯ "+line))
+
+	c := aliasManager.RunCmd(req.target, req.args)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := c.Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		os.Exit(exitErr.ExitCode())
+	}
+	if err != nil {
+		return fmt.Errorf("failed to run %s: %w", line, err)
 	}
 	return nil
 }
@@ -286,8 +322,10 @@ func runAliasListing(aliases []domain.Alias, cfg domain.Config, aliasManager *al
 // listKeys are the interactive list's own actions; the browser handles
 // search, navigation, and preview scrolling.
 var listKeys = struct {
-	Add, Edit, Delete, ForceDelete key.Binding
+	Open, RunArgs, Add, Edit, Delete, ForceDelete key.Binding
 }{
+	Open:        key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open in editor")),
+	RunArgs:     key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "run with args")),
 	Add:         key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add alias")),
 	Edit:        key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit")),
 	Delete:      key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
@@ -309,11 +347,22 @@ type aliasListModel struct {
 	pendingAction   string
 	pendingItem     domain.Alias
 	pendingBookmark *domain.Alias
+	argsMode        bool
+	argsModel       *ui.ArgsPromptModel
+	argsTarget      alias.RunTarget
 	screenW         int
 	screenH         int
 	// output is printed after the UI exits (the selected value).
-	output   string
+	output string
+	// run is the function to run after the UI exits.
+	run      *runRequest
 	quitting bool
+}
+
+// editorClosedMsg is sent when the editor opened with o exits.
+type editorClosedMsg struct {
+	name string
+	err  error
 }
 
 func (m aliasListModel) Init() tea.Cmd {
@@ -343,10 +392,27 @@ func (m aliasListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editModel != nil {
 			m.editModel = m.sizeForm(m.editModel)
 		}
+		if m.argsModel != nil {
+			updated, _ := m.argsModel.Update(size)
+			m.argsModel = &updated
+		}
+		return m, nil
+	}
+
+	if done, ok := msg.(editorClosedMsg); ok {
+		// The file may have been renamed, emptied, or gained functions.
+		m.reloadList()
+		if done.err != nil {
+			m.browser.SetStatus(fmt.Sprintf("✗ Editor failed: %s", done.err))
+		} else {
+			m.browser.SetStatus(fmt.Sprintf("✓ Closed %s", done.name))
+		}
 		return m, nil
 	}
 
 	switch {
+	case m.argsMode && m.argsModel != nil:
+		return m.updateArgs(msg)
 	case m.editMode && m.editModel != nil:
 		return m.updateEdit(msg)
 	case m.addMode && m.addModel != nil:
@@ -381,11 +447,7 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			m.browser.OpenPreview()
 			return m, nil, true
 		}
-		// A function inside a file is printed by name so it can be run.
-		if item.Def != nil {
-			return m.quit(item.Def.Name)
-		}
-		return m.quit(item.Alias.Value)
+		return m.startRun(item, false)
 	}
 	if !m.browser.ListFocused() {
 		return m, nil, false
@@ -402,6 +464,18 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		return m.quit("")
+	case "o":
+		item, ok := m.browser.SelectedItem()
+		if !ok {
+			return m, nil, true
+		}
+		return m, m.openInEditor(item), true
+	case "r":
+		item, ok := m.browser.SelectedItem()
+		if !ok {
+			return m, nil, true
+		}
+		return m.startRun(item, true)
 	case "a":
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -447,6 +521,64 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		return m, confirmModel.Init(), true
 	}
 	return m, nil, false
+}
+
+// startRun runs item once the UI exits, first asking for arguments when it
+// reads them (or always, with forcePrompt).
+func (m aliasListModel) startRun(item ui.AliasItem, forcePrompt bool) (tea.Model, tea.Cmd, bool) {
+	target := alias.RunTarget{Alias: item.Alias, Def: item.Def}
+	needsArgs, usage := alias.ArgsInfo(target)
+	if !needsArgs && !forcePrompt {
+		m.run = &runRequest{target: target}
+		return m.quit("")
+	}
+	prompt := ui.NewArgsPromptModel(m.theme, target.Name(), usage)
+	if m.screenW > 0 {
+		prompt, _ = prompt.Update(tea.WindowSizeMsg{Width: m.screenW, Height: m.screenH})
+	}
+	m.argsModel = &prompt
+	m.argsMode = true
+	m.argsTarget = target
+	return m, prompt.Init(), true
+}
+
+func (m aliasListModel) updateArgs(msg tea.Msg) (tea.Model, tea.Cmd) {
+	updated, cmd := m.argsModel.Update(msg)
+	m.argsModel = &updated
+	switch {
+	case updated.IsCancelled():
+		m.argsMode = false
+		m.argsModel = nil
+		return m, nil
+	case updated.IsCompleted():
+		m.argsMode = false
+		m.argsModel = nil
+		m.run = &runRequest{target: m.argsTarget, args: updated.Args()}
+		model, quitCmd, _ := m.quit("")
+		return model, quitCmd
+	}
+	return m, cmd
+}
+
+// openInEditor suspends the UI and opens item's file in the editor, at the
+// function's line for a function inside a file.
+func (m aliasListModel) openInEditor(item ui.AliasItem) tea.Cmd {
+	path := item.Alias.SourceFile
+	if path == "" {
+		path = m.manager.IndexFile()
+	}
+	line := item.Alias.Line
+	if item.Def != nil {
+		line = item.Def.Line
+	}
+	editorCmd, err := editor.New(m.config.Editor).Cmd(path, line)
+	if err != nil {
+		return func() tea.Msg { return editorClosedMsg{name: item.Title(), err: err} }
+	}
+	name := item.Title()
+	return tea.ExecProcess(editorCmd, func(err error) tea.Msg {
+		return editorClosedMsg{name: name, err: err}
+	})
 }
 
 func (m aliasListModel) quit(output string) (tea.Model, tea.Cmd, bool) {
@@ -604,6 +736,8 @@ func (m aliasListModel) View() string {
 	view := m.browser.View()
 	var modal string
 	switch {
+	case m.argsMode && m.argsModel != nil:
+		modal = m.argsModel.View()
 	case m.addMode && m.addModel != nil:
 		modal = m.addModel.View()
 	case m.editMode && m.editModel != nil:
