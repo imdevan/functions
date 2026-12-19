@@ -216,7 +216,11 @@ func runAliasFormWorkflow(
 }
 
 func runInteractive(cmd *cobra.Command, opts *rootOptions, cfg domain.Config) error {
-	aliasManager := alias.NewManagerWithDir(cfg.ResolvedFunctionsDir(), cfg.ResolvedAliasFile(), cfg.Shell, cfg.FunctionAlias, cfg.InteractiveAlias, cfg.IndexFolders)
+	// Templates are loaded so the list's add form can create functions.
+	aliasManager, err := newFunctionManager(cfg)
+	if err != nil {
+		return err
+	}
 	aliases, err := aliasManager.Load()
 	if err != nil {
 		return err
@@ -326,32 +330,32 @@ var listKeys = struct {
 }{
 	Open:        key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open in editor")),
 	RunArgs:     key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "run with args")),
-	Add:         key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add alias")),
+	Add:         key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add function")),
 	Edit:        key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit")),
 	Delete:      key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
 	ForceDelete: key.NewBinding(key.WithKeys("D"), key.WithHelp("D", "force delete")),
 }
 
 type aliasListModel struct {
-	browser         ui.Browser
-	theme           ui.Theme
-	manager         *alias.Manager
-	config          domain.Config
-	confirmMode     bool
-	confirmModel    *ui.ConfirmationModel
-	addMode         bool
-	addModel        *ui.AliasFormModel
-	editMode        bool
-	editModel       *ui.AliasFormModel
-	editingAlias    string
-	pendingAction   string
-	pendingItem     domain.Alias
-	pendingBookmark *domain.Alias
-	argsMode        bool
-	argsModel       *ui.ArgsPromptModel
-	argsTarget      alias.RunTarget
-	screenW         int
-	screenH         int
+	browser       ui.Browser
+	theme         ui.Theme
+	manager       *alias.Manager
+	config        domain.Config
+	confirmMode   bool
+	confirmModel  *ui.ConfirmationModel
+	addMode       bool
+	addModel      *ui.FunctionFormModel
+	editMode      bool
+	editModel     *ui.AliasFormModel
+	editingAlias  string
+	pendingAction string
+	pendingItem   domain.Alias
+	pendingAdd    *ui.FunctionFormValues
+	argsMode      bool
+	argsModel     *ui.ArgsPromptModel
+	argsTarget    alias.RunTarget
+	screenW       int
+	screenH       int
 	// output is printed after the UI exits (the selected value).
 	output string
 	// run is the function to run after the UI exits.
@@ -387,7 +391,8 @@ func (m aliasListModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screenW, m.screenH = size.Width, size.Height
 		m.browser.Resize(size.Width, size.Height)
 		if m.addModel != nil {
-			m.addModel = m.sizeForm(m.addModel)
+			updated, _ := m.addModel.Update(size)
+			m.addModel = &updated
 		}
 		if m.editModel != nil {
 			m.editModel = m.sizeForm(m.editModel)
@@ -477,16 +482,17 @@ func (m aliasListModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m.startRun(item, true)
 	case "a":
-		cwd, err := os.Getwd()
+		fnType, err := domain.ParseFunctionType(m.config.DefaultFuncType)
 		if err != nil {
-			m.browser.SetStatus("✗ Failed to get current directory")
-			return m, nil, true
+			fnType = domain.TypeScript
 		}
-		defaultName := alias.GenerateAlias(cwd, m.config.AutoAliasSeparator, m.config.AutoAliasLowercase, m.config.DefaultAliasPartLength)
-		formModel := ui.NewAliasFormModel(m.theme, defaultName, "cd "+cwd)
-		m.addModel = m.sizeForm(&formModel)
+		form := ui.NewFunctionFormModel(m.theme, ui.FunctionFormValues{Type: fnType})
+		if m.screenW > 0 {
+			form, _ = form.Update(tea.WindowSizeMsg{Width: m.screenW, Height: m.screenH})
+		}
+		m.addModel = &form
 		m.addMode = true
-		return m, formModel.Init(), true
+		return m, form.Init(), true
 	case "e":
 		item := m.browser.Selected()
 		if item == nil {
@@ -571,11 +577,16 @@ func (m aliasListModel) openInEditor(item ui.AliasItem) tea.Cmd {
 	if item.Def != nil {
 		line = item.Def.Line
 	}
+	return m.openPath(item.Title(), path, line)
+}
+
+// openPath suspends the UI and opens path in the editor at line (0 for the
+// top); name labels the status shown when the editor closes.
+func (m aliasListModel) openPath(name, path string, line int) tea.Cmd {
 	editorCmd, err := editor.New(m.config.Editor).Cmd(path, line)
 	if err != nil {
-		return func() tea.Msg { return editorClosedMsg{name: item.Title(), err: err} }
+		return func() tea.Msg { return editorClosedMsg{name: name, err: err} }
 	}
-	name := item.Title()
 	return tea.ExecProcess(editorCmd, func(err error) tea.Msg {
 		return editorClosedMsg{name: name, err: err}
 	})
@@ -653,37 +664,30 @@ func (m aliasListModel) updateEdit(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m aliasListModel) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
-	updatedModel, cmd := m.addModel.Update(msg)
-	if updatedForm, ok := updatedModel.(ui.AliasFormModel); ok {
-		m.addModel = &updatedForm
-	}
+	updated, cmd := m.addModel.Update(msg)
+	m.addModel = &updated
 
-	if m.addModel.IsCancelled() {
+	if updated.IsCancelled() {
 		m.addMode = false
 		m.addModel = nil
 		return m, nil
 	}
-	if !m.addModel.IsCompleted() {
+	if !updated.IsCompleted() {
 		return m, cmd
 	}
 
 	m.addMode = false
-	nameInput, valueInput, descInput := m.addModel.Values()
-	al := domain.Alias{
-		Name:        nameInput,
-		Value:       valueInput,
-		Description: descInput,
-	}
 	m.addModel = nil
+	values := updated.Values()
 
-	// Check for existing alias — show overwrite confirmation if needed
-	if exists, _ := m.manager.Exists(nameInput); exists {
+	// Confirm before replacing an existing function file.
+	target := m.manager.FunctionPath(values.Type, values.Name)
+	if _, err := os.Stat(target); err == nil {
 		m.pendingAction = "Overwrite"
-		m.pendingBookmark = &al
-		existing, _ := m.manager.Get(nameInput)
+		m.pendingAdd = &values
 		confirmModel := ui.NewConfirmationModel(
-			"Overwrite Alias",
-			fmt.Sprintf("'%s → %s' exists. Overwrite?", nameInput, existing.Value),
+			"Overwrite Function",
+			fmt.Sprintf("%s '%s' exists at %s. Overwrite?", values.Type.Label(), values.Name, target),
 			m.theme,
 		)
 		m.confirmModel = &confirmModel
@@ -691,12 +695,26 @@ func (m aliasListModel) updateAdd(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, confirmModel.Init()
 	}
 
-	if err := m.manager.Add(al); err != nil {
+	return m, m.createFunction(values)
+}
+
+// createFunction writes a new function file from its type's template,
+// reloads the list, and opens the file when open_in_editor is set.
+func (m *aliasListModel) createFunction(values ui.FunctionFormValues) tea.Cmd {
+	if err := m.manager.Add(domain.Alias{
+		Name:        values.Name,
+		Type:        values.Type,
+		Description: values.Description,
+	}); err != nil {
 		m.browser.SetStatus(fmt.Sprintf("✗ Failed to add: %s", err))
-	} else {
-		m.reloadList()
+		return nil
 	}
-	return m, nil
+	m.reloadList()
+	m.browser.SetStatus(fmt.Sprintf("✓ Created [%s] %s", values.Type.Label(), values.Name))
+	if m.config.OpenInEditor {
+		return m.openPath(values.Name, m.manager.FunctionPath(values.Type, values.Name), 0)
+	}
+	return nil
 }
 
 func (m aliasListModel) updateConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -778,14 +796,11 @@ func (m aliasListModel) executeAction() (tea.Model, tea.Cmd) {
 	case "Delete":
 		m.deleteItem(m.pendingItem.Name)
 	case "Overwrite":
-		if m.pendingBookmark != nil {
-			if err := m.manager.Add(*m.pendingBookmark); err != nil {
-				m.browser.SetStatus(fmt.Sprintf("✗ Failed to overwrite: %s", err))
-			} else {
-				m.reloadList()
-				m.browser.SetStatus(fmt.Sprintf("✓ Overwritten: %s", m.pendingBookmark.Name))
-			}
-			m.pendingBookmark = nil
+		if m.pendingAdd != nil {
+			values := *m.pendingAdd
+			m.pendingAdd = nil
+			m.pendingAction = ""
+			return m, m.createFunction(values)
 		}
 	}
 	m.pendingAction = ""

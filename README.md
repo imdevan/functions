@@ -136,7 +136,7 @@ The interactive browser (`fm`) lists every file under `functions_dir`, including
 | `enter` | Run the selected function, script, or alias (asks for arguments when it takes any) |
 | `r` | Run with arguments: always asks for them |
 | `o` | Open the code in your editor (at the function's line), then return to the list |
-| `a` / `e` / `d` / `D` | Add alias, edit, delete (with confirmation), delete without confirmation |
+| `a` / `e` / `d` / `D` | Add function (name, type, description; opens it when `open_in_editor` is set), edit, delete (with confirmation), delete without confirmation |
 | `esc` | Clear the search, or quit when it is empty |
 | `q`, `ctrl+c` | Quit |
 | `?` | Show all keys |

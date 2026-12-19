@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -126,5 +128,118 @@ func TestListOpenInEditor(t *testing.T) {
 	model, _ := m.Update(editorClosedMsg{name: "now"})
 	if model.(aliasListModel).quitting {
 		t.Fatal("list should stay open after the editor closes")
+	}
+}
+
+// pressAndSettle sends keys and feeds the commands they return back into
+// the model (huh forms advance fields through commands), skipping timers.
+func pressAndSettle(t *testing.T, m aliasListModel, keys ...tea.KeyMsg) aliasListModel {
+	t.Helper()
+	var settle func(cmd tea.Cmd, depth int)
+	settle = func(cmd tea.Cmd, depth int) {
+		if cmd == nil || depth > 8 {
+			return
+		}
+		done := make(chan tea.Msg, 1)
+		go func() { done <- cmd() }()
+		var msg tea.Msg
+		select {
+		case msg = <-done:
+		case <-time.After(50 * time.Millisecond):
+			return // a timer (cursor blink etc.)
+		}
+		switch msg := msg.(type) {
+		case nil, tea.QuitMsg:
+			return
+		case tea.BatchMsg:
+			for _, c := range msg {
+				settle(c, depth+1)
+			}
+			return
+		default:
+			model, next := m.Update(msg)
+			m = model.(aliasListModel)
+			settle(next, depth+1)
+		}
+	}
+	for _, k := range keys {
+		model, cmd := m.Update(k)
+		m = model.(aliasListModel)
+		settle(cmd, 0)
+	}
+	return m
+}
+
+func withTemplates(t *testing.T, m aliasListModel) aliasListModel {
+	t.Helper()
+	templates, err := functionTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.manager = m.manager.WithTemplates(templates)
+	return m
+}
+
+func TestListAddOpensFunctionForm(t *testing.T) {
+	m := pressAndSettle(t, newTestListModel(t), runes("a"))
+	if !m.addMode || m.addModel == nil {
+		t.Fatal("a did not open the add form")
+	}
+	view := m.View()
+	if !strings.Contains(view, "Add Function") {
+		t.Errorf("add form is not the function form:\n%s", view)
+	}
+	if strings.Contains(view, "cd ") {
+		t.Errorf("add form still shows a cd bookmark:\n%s", view)
+	}
+
+	m = pressAndSettle(t, m, keyEsc)
+	if m.addMode || m.addModel != nil {
+		t.Error("esc did not close the add form")
+	}
+}
+
+func TestListAddCreatesFunction(t *testing.T) {
+	m := withTemplates(t, newTestListModel(t))
+	m.config.DefaultFuncType = "global"
+	m = pressAndSettle(t, m, runes("a"), runes("deploy"), keyEnter, keyEnter, runes("ship it"), keyEnter)
+	if m.addMode {
+		t.Fatalf("form still open:\n%s", m.View())
+	}
+
+	path := m.manager.FunctionPath(domain.TypeGlobal, "deploy")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("function file not created: %v", err)
+	}
+	if view := m.View(); !strings.Contains(view, "Created [") {
+		t.Errorf("no created status shown:\n%s", view)
+	}
+}
+
+func TestListAddExistingAsksToOverwrite(t *testing.T) {
+	m := withTemplates(t, newTestListModel(t))
+	path := m.manager.FunctionPath(domain.TypeScript, "deploy")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m = pressAndSettle(t, m, runes("a"), runes("deploy"), keyEnter, keyEnter, keyEnter)
+	if !m.confirmMode || m.pendingAction != "Overwrite" {
+		t.Fatalf("expected overwrite confirmation, got:\n%s", m.View())
+	}
+	m.confirmMode = false
+	m.confirmModel = nil
+	model, _ := m.executeAction()
+	m = model.(aliasListModel)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) == "old\n" {
+		t.Error("existing function was not overwritten")
 	}
 }
