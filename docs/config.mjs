@@ -3,9 +3,9 @@ const isProduction = stage === "production"
 
 export default {
   url: isProduction ? "https://devan.gg" : "http://localhost:4321",
-  basePath: isProduction ? "/aliases" : "/",
-  github: "https://github.com/imdevan/aliases/",
-  githubDocs: "https://github.com/imdevan/aliases/",
-  title: "aliases",
-  description: "An alias manager for your favorite shell",
+  basePath: isProduction ? "/functions" : "/",
+  github: "https://github.com/imdevan/functions/",
+  githubDocs: "https://github.com/imdevan/functions/",
+  title: "funcs",
+  description: "A function manager for your favorite shell",
 }

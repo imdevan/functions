@@ -26,7 +26,7 @@ The generated config file includes commented examples for all available options.
 ## Usage
 
 ```bash
-bookmark config init
+funcs config init
 ```
 
 ## Flags
@@ -42,4 +42,4 @@ bookmark config init
 
 ## Source
 
-See [config_init.go](https://github.com/imdevan/bookmark/blob/main/cmd/bookmark/config_init.go) for implementation details.
+See [config_init.go](https://github.com/imdevan/functions/blob/main/cmd/funcs/config_init.go) for implementation details.

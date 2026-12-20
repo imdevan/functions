@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Installation instructions for aliases
+description: Installation instructions for funcs
 ---
 
 

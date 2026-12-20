@@ -3,8 +3,8 @@ import config from './config.mjs';
 const apiReference = {
   label: 'API Reference',
   items: [
+    { label: 'alias', link: '/api/alias' },
     { label: 'app', link: '/api/app' },
-    { label: 'bookmark', link: '/api/bookmark' },
     { label: 'config', link: '/api/config' },
     { label: 'domain', link: '/api/domain' },
     { label: 'errors', link: '/api/errors' },
@@ -20,22 +20,28 @@ const apiReference = {
 };
 
 const sidebar = [
-  { label: 'aliases', link: '/' },
+  { label: 'funcs', link: '/' },
   { label: 'Install', link: '/install' },
   { label: 'Commands', items: [
-    { label: 'aliases', link: '/commands/aliases' },
+    { label: 'funcs', link: '/commands/funcs' },
     { label: 'add', link: '/commands/add' },
+    { label: 'completion', link: '/commands/completion' },
     {
       label: 'config',
       items: [
         { label: 'config', link: '/commands/config' },
-        { label: 'config config init', link: '/commands/config-config init' },
+        { label: 'config init', link: '/commands/config-init' },
       ],
     },
-    { label: 'delete', link: '/commands/delete' },
     { label: 'edit', link: '/commands/edit' },
-    { label: 'newCompletionCmd', link: '/commands/newCompletionCmd' },
-    { label: 'newListCmd', link: '/commands/newListCmd' },
+    { label: 'eject-templates', link: '/commands/eject-templates' },
+    { label: 'import', link: '/commands/import' },
+    { label: 'list', link: '/commands/list' },
+    { label: 'open', link: '/commands/open' },
+    { label: 'remove', link: '/commands/remove' },
+    { label: 'run', link: '/commands/run' },
+    { label: 'search', link: '/commands/search' },
+    { label: 'sync', link: '/commands/sync' },
 
   ] },
   { label: 'Configuration', link: '/configuration' },

@@ -1,14 +1,14 @@
 ---
 title: list
-description: List all bookmarks
+description: List all aliases
 ---
 
-List all bookmarks
+List all aliases
 
 ## Usage
 
 ```bash
-bookmark list
+funcs list
 ```
 
 ## Flags
@@ -23,4 +23,4 @@ bookmark list
 
 ## Source
 
-See [list_cmd.go](https://github.com/imdevan/bookmark/blob/main/cmd/bookmark/list_cmd.go) for implementation details.
+See [list_cmd.go](https://github.com/imdevan/functions/blob/main/cmd/funcs/list_cmd.go) for implementation details.

@@ -1,26 +1,26 @@
 ---
 title: edit
-description: Edit a bookmark or open bookmarks file in editor
+description: Edit a function, script, or alias in your editor
 ---
 
-The edit command opens a bookmark for editing or opens the entire bookmarks file in the editor.
-
-### Example
-
-```bash
-# Open all bookmarks in editor
-bookmark edit
-
-# Open specific bookmark in form
-bookmark edit my-alias
-```
+Edit a function, script, or alias in your editor
 
 ## Usage
 
 ```bash
-aliases edit [alias]
+funcs edit [name]
 ```
+
+## Flags
+
+
+
+
+| Flag | Type | Description |
+|------|------|-------------|
+| -c, --config | string | config file path |
+
 
 ## Source
 
-See [edit_cmd.go](https://github.com/imdevan/aliases/blob/main/cmd/aliases/edit_cmd.go) for implementation details.
+See [edit_cmd.go](https://github.com/imdevan/functions/blob/main/cmd/funcs/edit_cmd.go) for implementation details.
