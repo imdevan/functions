@@ -1,496 +1,243 @@
-/* Bookstore-inspired theme for bookmark documentation */
+/* Terminal theme: near-black background, cyan highlights, Fira Code everywhere */
 
-/* Force accent colors to override Starlight defaults */
-:root,
-:root[data-theme='light'] {
-  --sl-color-accent-low: #d4a574 !important;
-  --sl-color-accent: #8b5a2b !important;
-  --sl-color-accent-high: #5d3a1a !important;
-}
-
-:root[data-theme='dark'] {
-  --sl-color-accent-low: #8b5a2b !important;
-  --sl-color-accent: #e6b87d !important;
-  --sl-color-accent-high: #f5d4a8 !important;
-}
-
-/* Light mode - Warm bookstore atmosphere */
+/* Fonts */
 :root {
-  /* Warm paper and wood tones */
-  --sl-color-bg: #fdfbf7;
-  --sl-color-bg-nav: #f8f4ed;
-  --sl-color-bg-sidebar: #f8f4ed;
-  --sl-color-bg-inline-code: #f0ebe0;
-  
-  /* Rich leather and wood colors - improved contrast */
-  --sl-color-accent-low: #d4a574;
-  --sl-color-accent: #8b5a2b;
-  --sl-color-accent-high: #5d3a1a;
-  
-  /* Text - dark ink on aged paper */
-  --sl-color-text: #2a2420;
-  --sl-color-text-accent: #8b5a2b;
-  --sl-color-gray-1: #2a2420;
-  --sl-color-gray-2: #3d3530;
-  --sl-color-gray-3: #5a4f47;
-  --sl-color-gray-4: #7a6d62;
-  --sl-color-gray-5: #9d9088;
-  --sl-color-gray-6: #c4b8ad;
-  
-  /* Borders - subtle wood grain */
-  --sl-color-hairline-light: #d9cfc4;
-  --sl-color-hairline: #c4b8ad;
-  
-  /* Shadows */
-  --sl-shadow-sm: 0 1px 3px #0000000f;
-  --sl-shadow-md: 0 2px 8px #00000014;
-  --sl-shadow-lg: 0 3px 8px #0000001f;
-  
-  /* Base colors */
-  --sl-color-white: #fdfbf7;
-  --sl-color-black: #2a2420;
-  
-  /* Override Starlight's default colors */
-  --sl-color-text-invert: #fdfbf7;
-  --sl-color-bg-nav-sidebar: #f8f4ed;
-  --sl-color-banner-bg: #f8f4ed;
-  --sl-color-banner-text: #2a2420;
+  --sl-font: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sl-font-mono: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* Force background colors in light mode */
-:root:not([data-theme='dark']) body {
-  background-color: var(--sl-color-bg) !important;
-  color: var(--sl-color-text) !important;
+body,
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--sl-font-mono);
+  font-feature-settings: 'calt' 1, 'liga' 1;
 }
 
-:root:not([data-theme='dark']) .sidebar-pane {
-  background-color: var(--sl-color-bg-sidebar) !important;
+/* Dark mode (Starlight default): almost black + cyan */
+:root {
+  --sl-color-white: #f2f7f8;
+  --sl-color-gray-1: #dce4e6;
+  --sl-color-gray-2: #b8c3c6;
+  --sl-color-gray-3: #7f8c90;
+  --sl-color-gray-4: #4e585b;
+  --sl-color-gray-5: #24292b;
+  --sl-color-gray-6: #121516;
+  --sl-color-black: #070809;
+
+  --sl-color-accent-low: #06343a;
+  --sl-color-accent: #00d7e6;
+  --sl-color-accent-high: #8ff4fb;
+
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-text-accent: var(--sl-color-accent);
+  --sl-color-text-invert: var(--sl-color-black);
+  --sl-color-bg: var(--sl-color-black);
+  --sl-color-bg-nav: #0b0d0e;
+  --sl-color-bg-sidebar: #0b0d0e;
+  --sl-color-bg-inline-code: #101415;
+  --sl-color-bg-accent: var(--sl-color-accent);
+  --sl-color-hairline-light: #1c2224;
+  --sl-color-hairline: #15191a;
+  --sl-color-hairline-shade: #000;
+  --sl-color-backdrop-overlay: hsla(190, 20%, 2%, 0.8);
 }
 
-:root:not([data-theme='dark']) header {
-  background-color: var(--sl-color-bg-nav) !important;
-  border-bottom-color: var(--sl-color-hairline) !important;
+/* Light mode: keep it usable, same cyan family (darker for contrast) */
+:root[data-theme='light'] {
+  --sl-color-white: #0a0c0d;
+  --sl-color-gray-1: #15191a;
+  --sl-color-gray-2: #262c2e;
+  --sl-color-gray-3: #4a5356;
+  --sl-color-gray-4: #7c8689;
+  --sl-color-gray-5: #c3cbcd;
+  --sl-color-gray-6: #e7eced;
+  --sl-color-gray-7: #f3f6f7;
+  --sl-color-black: #fbfdfd;
+
+  --sl-color-accent-low: #c9f4f7;
+  --sl-color-accent: #00838f;
+  --sl-color-accent-high: #004f57;
+
+  --sl-color-text-accent: var(--sl-color-accent);
+  --sl-color-text-invert: var(--sl-color-black);
+  --sl-color-bg-nav: var(--sl-color-gray-7);
+  --sl-color-bg-sidebar: var(--sl-color-bg);
+  --sl-color-bg-inline-code: var(--sl-color-gray-6);
+  --sl-color-hairline-light: var(--sl-color-gray-6);
+  --sl-color-hairline: var(--sl-color-gray-5);
 }
 
-:root:not([data-theme='dark']) .right-sidebar {
-  background-color: var(--sl-color-bg) !important;
+body {
+  background-color: var(--sl-color-bg);
 }
 
-:root:not([data-theme='dark']) main {
-  background-color: var(--sl-color-bg) !important;
+/* Selection */
+::selection {
+  background: var(--sl-color-accent);
+  color: var(--sl-color-black);
 }
 
-:root:not([data-theme='dark']) nav a {
-  color: var(--sl-color-gray-2) !important;
+/* Headings */
+h1, h2, h3, h4, h5, h6 {
+  color: var(--sl-color-white);
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-:root:not([data-theme='dark']) nav a:hover {
-  background-color: var(--sl-color-bg-inline-code) !important;
-  color: var(--sl-color-text) !important;
+.sl-markdown-content h2::before {
+  content: '# ';
+  color: var(--sl-color-accent);
 }
 
-:root:not([data-theme='dark']) nav a[aria-current='page'] {
-  background-color: var(--sl-color-accent-low) !important;
-  color: var(--sl-color-white) !important;
-  font-weight: 600 !important;
+/* Links */
+.sl-markdown-content a {
+  color: var(--sl-color-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color 0.15s ease;
 }
 
-:root:not([data-theme='dark']) a {
-  color: var(--sl-color-accent) !important;
+.sl-markdown-content a:hover {
+  color: var(--sl-color-accent-high);
 }
 
-:root:not([data-theme='dark']) a:hover {
-  color: var(--sl-color-accent-high) !important;
+/* Header / sidebar */
+header {
+  border-bottom: 1px solid var(--sl-color-hairline-light);
 }
 
-:root:not([data-theme='dark']) .right-sidebar a {
-  color: var(--sl-color-gray-3) !important;
+.sidebar-pane {
+  border-inline-end: 1px solid var(--sl-color-hairline-light);
 }
 
-:root:not([data-theme='dark']) .right-sidebar a:hover {
-  color: var(--sl-color-text) !important;
+.site-title {
+  color: var(--sl-color-accent);
 }
 
-:root:not([data-theme='dark']) h1,
-:root:not([data-theme='dark']) h2,
-:root:not([data-theme='dark']) h3,
-:root:not([data-theme='dark']) h4,
-:root:not([data-theme='dark']) h5,
-:root:not([data-theme='dark']) h6 {
-  color: var(--sl-color-text) !important;
-}
-
-:root:not([data-theme='dark']) code:not(pre code) {
-  background: var(--sl-color-bg-inline-code) !important;
-  border-color: var(--sl-color-hairline-light) !important;
-  color: var(--sl-color-accent-high) !important;
-}
-
-:root:not([data-theme='dark']) pre {
-  background: var(--sl-color-bg-nav) !important;
-  border-color: var(--sl-color-hairline) !important;
-}
-
-:root:not([data-theme='dark']) th {
-  background: var(--sl-color-bg-nav) !important;
-  border-bottom-color: var(--sl-color-hairline) !important;
-}
-
-:root:not([data-theme='dark']) td {
-  border-top-color: var(--sl-color-hairline-light) !important;
-}
-
-:root:not([data-theme='dark']) tr:hover {
-  background: var(--sl-color-bg-inline-code) !important;
-}
-
-:root:not([data-theme='dark']) blockquote {
-  background: var(--sl-color-bg-inline-code) !important;
-  border-left-color: var(--sl-color-accent) !important;
-  color: var(--sl-color-gray-3) !important;
-}
-
-/* Dark mode - Cozy evening bookstore */
-:root[data-theme='dark'] {
-  /* Deep wood and leather tones */
-  --sl-color-bg: #1c1714;
-  --sl-color-bg-nav: #252018;
-  --sl-color-bg-sidebar: #252018;
-  --sl-color-bg-inline-code: #2d2720;
-  
-  /* Warm amber and brass accents - improved contrast */
-  --sl-color-accent-low: #8b5a2b;
-  --sl-color-accent: #e6b87d;
-  --sl-color-accent-high: #f5d4a8;
-  
-  /* Text - bright cream on dark wood for better readability */
-  --sl-color-text: #f5ede3;
-  --sl-color-text-accent: #e6b87d;
-  --sl-color-gray-1: #f5ede3;
-  --sl-color-gray-2: #e8dfd5;
-  --sl-color-gray-3: #d9cfc4;
-  --sl-color-gray-4: #b5a99f;
-  --sl-color-gray-5: #8b7f76;
-  --sl-color-gray-6: #6b5f56;
-  
-  /* Borders - dark wood grain */
-  --sl-color-hairline-light: #3d3530;
-  --sl-color-hairline: #2d2720;
-  
-  /* Shadows */
-  --sl-shadow-sm: 0 1px 4px #0000004d;
-  --sl-shadow-md: 0 2px 12px #00000066;
-  --sl-shadow-lg: 0 3px 10px #0000004d;
-  
-  --sl-color-white: #f5ede3;
-  --sl-color-black: #1c1714;
-}
-
-/* Code blocks - aged parchment style */
-pre {
-  border-radius: 6px;
-  border: 1px solid var(--sl-color-hairline) !important;
-  box-shadow: var(--sl-shadow-md);
-}
-
-:root[data-theme='dark'] pre {
-  border-color: var(--sl-color-hairline-light) !important;
-}
-
-:root:not([data-theme='dark']) pre {
-  border-color: var(--sl-color-hairline) !important;
-}
-
-/* Expressive code block overrides: styling directly on header and pre instead of the parent frame */
-.expressive-code .frame {
-  border: none !important;
-  box-shadow: none !important;
-  background: transparent !important;
-}
-
-.expressive-code figcaption.header {
-  border: 1px solid var(--sl-color-hairline) !important;
-  border-radius: 6px 6px 0 0 !important;
-}
-
-/* Standalone pre (when there is no header) */
-.expressive-code pre {
-  border: 1px solid var(--sl-color-hairline) !important;
-  border-radius: 6px !important;
-  box-shadow: var(--sl-shadow-md) !important;
-}
-
-/* Pre when preceded by a header */
-.expressive-code figcaption.header + pre {
-  border-top: none !important;
-  border-radius: 0 0 6px 6px !important;
-}
-
-:root[data-theme='dark'] .expressive-code figcaption.header {
-  border-color: var(--sl-color-hairline-light) !important;
-}
-
-:root[data-theme='dark'] .expressive-code pre {
-  border-color: var(--sl-color-hairline-light) !important;
-}
-
-:root:not([data-theme='dark']) .expressive-code figcaption.header {
-  border-color: var(--sl-color-hairline) !important;
-}
-
-:root:not([data-theme='dark']) .expressive-code pre {
-  border-color: var(--sl-color-hairline) !important;
-}
-
-/* Ensure code blocks have borders on all sides */
-pre code {
-  display: block;
-}
-
-/* Inline code - subtle highlight */
-code:not(pre code) {
-  padding: 0.2em 0.4em;
+nav.sidebar a {
   border-radius: 4px;
-  font-size: 0.9em;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+nav.sidebar a:hover {
+  background-color: var(--sl-color-bg-inline-code);
+  color: var(--sl-color-white);
+}
+
+nav.sidebar a[aria-current='page'] {
+  background-color: var(--sl-color-accent-low);
+  color: var(--sl-color-accent);
+  box-shadow: inset 2px 0 0 var(--sl-color-accent);
+  font-weight: 600;
+}
+
+:root[data-theme='light'] nav.sidebar a[aria-current='page'] {
+  color: var(--sl-color-accent-high);
+}
+
+/* "On this page" */
+.right-sidebar a[aria-current='true'] {
+  color: var(--sl-color-accent);
+  font-weight: 600;
+}
+
+/* Inline code */
+.sl-markdown-content code:not(pre code) {
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-size: 0.875em;
+  color: var(--sl-color-accent);
   background: var(--sl-color-bg-inline-code);
   border: 1px solid var(--sl-color-hairline-light);
 }
 
-/* Tables - classic ledger style */
+:root[data-theme='light'] .sl-markdown-content code:not(pre code) {
+  color: var(--sl-color-accent-high);
+}
+
+/* Code blocks */
+.expressive-code {
+  --ec-codeFontFml: var(--sl-font-mono);
+  --ec-uiFontFml: var(--sl-font-mono);
+}
+
+.expressive-code .frame {
+  box-shadow: none;
+}
+
+.expressive-code pre {
+  border-color: var(--sl-color-hairline-light) !important;
+}
+
+/* Tables */
 .sl-markdown-content table {
   display: table;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--sl-color-hairline);
-  border-radius: 6px;
+  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 4px;
   overflow: hidden;
-  box-shadow: var(--sl-shadow-sm);
 }
 
 .sl-markdown-content th {
   background: var(--sl-color-bg-nav);
+  color: var(--sl-color-accent);
   font-weight: 600;
   text-transform: uppercase;
-  font-size: 0.85em;
+  font-size: 0.8em;
   letter-spacing: 0.05em;
-  padding: 0.85rem 1rem;
-  border-bottom: 2px solid var(--sl-color-hairline);
+  border-bottom: 1px solid var(--sl-color-hairline-light);
+}
+
+:root[data-theme='light'] .sl-markdown-content th {
+  color: var(--sl-color-accent-high);
 }
 
 .sl-markdown-content td {
-  padding: 0.75rem 1rem;
-  border-top: 1px solid var(--sl-color-hairline-light);
+  border-top: 1px solid var(--sl-color-hairline);
 }
 
-.sl-markdown-content tr:hover {
+.sl-markdown-content tr:hover td {
   background: var(--sl-color-bg-inline-code);
 }
 
-/* Links - warm hover effect */
-a {
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: color 0.2s ease, text-decoration-color 0.2s ease;
-}
-
-a:hover {
-  color: var(--sl-color-accent-high);
-  text-decoration-color: var(--sl-color-accent-high);
-}
-
-/* Sidebar - bookshelf aesthetic */
-.sidebar {
-  border-right: 1px solid var(--sl-color-hairline);
-}
-
-:root[data-theme='dark'] .sidebar {
-  border-right-color: var(--sl-color-hairline-light);
-}
-
-/* Navigation - library catalog feel */
-nav a {
-  border-radius: 6px;
-  transition: background-color 0.2s ease, color 0.2s ease;
-  padding: 0.5rem 0.75rem;
-}
-
-nav a:hover {
-  background-color: var(--sl-color-bg-inline-code);
-}
-
-nav a[aria-current='page'] {
-  background-color: var(--sl-color-accent-low);
-  color: var(--sl-color-white);
-  font-weight: 600 !important;
-}
-
-:root[data-theme='dark'] nav a[aria-current='page'] {
-  background-color: var(--sl-color-accent-low);
-  color: var(--sl-color-white);
-  font-weight: 600 !important;
-}
-
-/* Blockquotes - margin notes style */
-blockquote {
-  border-left: 3px solid var(--sl-color-accent);
-  padding-left: 1.5rem;
-  margin-left: 0;
-  font-style: italic;
-  color: var(--sl-color-gray-3);
+/* Blockquotes */
+.sl-markdown-content blockquote {
+  border-inline-start: 2px solid var(--sl-color-accent);
   background: var(--sl-color-bg-inline-code);
-  padding: 1rem 1rem 1rem 1.5rem;
-  border-radius: 0 6px 6px 0;
-}
-
-/* Cards and containers - book cover style */
-.card, .sl-container {
-  border-radius: 6px;
-  border: 1px solid var(--sl-color-hairline-light);
-}
-
-/* Better spacing for API docs */
-.api-section {
-  margin-top: 2rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--sl-color-hairline-light);
-}
-
-/* Header - bookstore sign aesthetic */
-header {
-  border-bottom: 1px solid var(--sl-color-hairline);
-  background: var(--sl-color-bg-nav);
-}
-
-/* Search - card catalog style */
-.search-input {
-  border-radius: 6px;
-  border: 1px solid var(--sl-color-hairline);
-  background: var(--sl-color-bg);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.search-input:focus {
-  border-color: var(--sl-color-accent);
-  box-shadow: 0 0 0 3px var(--sl-color-accent-low);
-  outline: none;
-}
-
-/* Buttons - warm interactive style */
-button, .button {
-  border-radius: 6px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  transition: all 0.2s ease;
-  border: 1px solid var(--sl-color-hairline);
-}
-
-button:hover, .button:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--sl-shadow-lg);
-  border-color: var(--sl-color-accent);
-}
-
-/* Content area - warm reading background */
-main {
-  background: var(--sl-color-bg);
-}
-
-/* Improve heading contrast */
-h1, h2, h3, h4, h5, h6 {
-  color: var(--sl-color-text);
-  font-weight: 600;
-}
-
-/* Dark mode specific improvements */
-:root[data-theme='dark'] h1,
-:root[data-theme='dark'] h2,
-:root[data-theme='dark'] h3,
-:root[data-theme='dark'] h4,
-:root[data-theme='dark'] h5,
-:root[data-theme='dark'] h6 {
-  color: var(--sl-color-gray-1);
-}
-
-/* Sidebar text in dark mode */
-:root[data-theme='dark'] .sidebar {
-  color: var(--sl-color-gray-1);
-}
-
-:root[data-theme='dark'] nav a {
   color: var(--sl-color-gray-2);
+  padding: 0.75rem 1rem;
+  border-radius: 0 4px 4px 0;
 }
 
-:root[data-theme='dark'] nav a:hover {
-  color: var(--sl-color-gray-1);
-}
-
-/* Badge/tag styling - bookmarks */
-.badge, .tag {
-  background: var(--sl-color-accent-low);
-  color: var(--sl-color-white);
-  padding: 0.25rem 0.6rem;
+/* Search */
+site-search button[data-open-modal] {
   border-radius: 4px;
-  font-size: 0.85em;
-  font-weight: 500;
+  border-color: var(--sl-color-hairline-light);
 }
 
-/* Scrollbar - subtle wood tone */
+site-search button[data-open-modal]:hover {
+  border-color: var(--sl-color-accent);
+}
+
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--sl-color-bg-nav);
+  background: var(--sl-color-bg);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--sl-color-hairline);
+  background: var(--sl-color-gray-5);
   border-radius: 5px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--sl-color-accent);
-}
-
-/* Remove borders from main content and right sidebar */
-.main-frame,
-.content-panel,
-.right-sidebar,
-.sl-markdown-content,
-article {
-  border: none !important;
-  box-shadow: none !important;
-}
-
-/* Remove borders from "On this page" section */
-.right-sidebar-panel,
-.right-sidebar-container,
-nav[aria-labelledby="starlight__on-this-page"] {
-  box-shadow: none !important;
-}
-
-/* Clean up any container borders */
-.sl-container {
-  border: none !important;
-}
-
-/* Active state for "On this page" items */
-.right-sidebar a[aria-current='true'],
-.right-sidebar a[aria-current='page'] {
-  color: var(--sl-color-accent) !important;
-  font-weight: 600 !important;
-  box-shadow: inset 3px 0 0 var(--sl-color-accent) !important;
-}
-
-:root:not([data-theme='dark']) .right-sidebar a[aria-current='true'],
-:root:not([data-theme='dark']) .right-sidebar a[aria-current='page'] {
-  color: var(--sl-color-accent) !important;
-  box-shadow: inset 3px 0 0 var(--sl-color-accent) !important;
-}
-
-:root[data-theme='dark'] .right-sidebar a[aria-current='true'],
-:root[data-theme='dark'] .right-sidebar a[aria-current='page'] {
-  box-shadow: inset 3px 0 0 var(--sl-color-accent) !important;
 }
